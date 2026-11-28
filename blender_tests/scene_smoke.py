@@ -149,11 +149,135 @@ class ComponentChecks(unittest.TestCase):
         self.assertEqual(len({repr(x) for x in signatures.values()}),4)
 
 
+
+class GeneratorChecks(unittest.TestCase):
+    def setUp(self):
+        reset_scene()
+
+    def generate(self, spec):
+        from studio.generators.registry import generate_scene
+        scene = generate_scene(spec)
+        self.assertIs(scene,bpy.context.scene)
+        self.assertEqual((scene.render.resolution_x,scene.render.resolution_y,
+                          scene.render.resolution_percentage),(spec.width,spec.height,spec.percent))
+        self.assertIsNotNone(scene.camera)
+        return scene
+
+    def assert_color(self,obj,expected,socket="Base Color"):
+        shader = principled(obj.data.materials[0])
+        for actual,want in zip(shader.inputs[socket].default_value[:3],expected):
+            self.assertAlmostEqual(actual,want,places=4)
+
+    def assert_copy_space(self,scene,objects):
+        points = [world_to_camera_view(scene,scene.camera,p) for obj in objects for p in corners(obj)]
+        self.assertTrue(points)
+        self.assertTrue(all(0.03 <= p.x <= 0.49 and 0.03 <= p.y <= 0.97 and p.z > 0 for p in points))
+
+    def assert_render(self,scene):
+        from array import array
+        from tempfile import TemporaryDirectory
+        scene.render.engine = "CYCLES"
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = 4
+        scene.cycles.use_denoising = True
+        scene.render.image_settings.file_format = "PNG"
+        scene.render.image_settings.color_mode = "RGB"
+        scene.render.use_file_extension = True
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "fixture.png"
+            scene.render.filepath = str(path)
+            bpy.ops.render.render(write_still=True,scene=scene.name)
+            self.assertTrue(path.is_file())
+            self.assertGreater(path.stat().st_size,100)
+            image = bpy.data.images.load(str(path),check_existing=False)
+            try:
+                self.assertEqual(tuple(image.size),(256,192))
+                pixels = array("f",[0.0])*len(image.pixels)
+                image.pixels.foreach_get(pixels)
+                values = [sum(pixels[i:i+3])/3 for i in range(0,len(pixels),4)]
+                self.assertGreater(max(values)-min(values),0.03)
+            finally:
+                bpy.data.images.remove(image)
+
+    def test_technology_preserves_v3_roles_and_render(self):
+        spec = replace(SceneSpec(),width=1024,height=768,percent=25,samples=4,
+                       object_color="#FF0000",background_color="#000000",emission_color="#008CFF",
+                       material="metal",lighting="neon",camera="top",
+                       subject_position="left",copy_space="right")
+        scene = self.generate(spec)
+        for name in ("PCB base","Processor interposer","Copper signal routes"):
+            self.assertIn(name,scene.objects)
+        self.assert_color(scene.objects["Metal heat spreader"],(1.0,0.0,0.0))
+        self.assert_color(scene.objects["Cyan active route segments"],(0.0,0.26225,1.0),"Emission Color")
+        self.assertGreaterEqual(principled(scene.objects["Metal heat spreader"].data.materials[0])
+                                .inputs["Metallic"].default_value,0.8)
+        self.assert_copy_space(scene,[scene.objects["Processor interposer"]])
+        self.assert_render(scene)
+
+    def test_abstract_spheres_material_and_render(self):
+        spec = replace(SceneSpec(),template="abstract",object_kind="sphere",object_count=3,
+                       object_color="#8000FF",material="matte",width=1024,height=768,
+                       percent=25,samples=4,background_style="studio",
+                       subject_position="left",copy_space="right")
+        scene = self.generate(spec)
+        objects = [o for o in scene.objects if o.get("nn_subject")]
+        self.assertEqual(len(objects),3)
+        for obj in objects:
+            self.assertEqual(obj.type,"MESH")
+            self.assertGreater(len(obj.data.vertices),100)
+            self.assert_color(obj,(0.21586,0.0,1.0))
+            self.assertGreaterEqual(principled(obj.data.materials[0]).inputs["Roughness"].default_value,0.6)
+        self.assert_copy_space(scene,objects)
+        self.assertTrue(any(o.get("nn_studio_floor") for o in scene.objects))
+        self.assert_render(scene)
+
+    def test_product_podium_and_render(self):
+        spec = replace(SceneSpec(),template="product",object_kind="round_podium",object_color="#FFFFFF",
+                       material="ceramic",background_style="studio",width=1024,height=768,percent=25,samples=4)
+        scene = self.generate(spec)
+        subjects = [o for o in scene.objects if o.get("nn_subject")]
+        self.assertEqual(len(subjects),1)
+        obj = subjects[0]
+        self.assertGreaterEqual(len(obj.data.vertices),64)
+        self.assertAlmostEqual(obj.dimensions.x,obj.dimensions.y,places=3)
+        self.assertLess(obj.dimensions.z,obj.dimensions.x)
+        self.assert_color(obj,(1.0,1.0,1.0))
+        self.assertTrue(any(o.get("nn_studio_floor") for o in scene.objects))
+        self.assertTrue(lights(scene))
+        self.assert_render(scene)
+
+    def test_invalid_registry_input_is_rejected_before_mutation(self):
+        from studio.generators.registry import generate_scene
+        before = tuple(s.name for s in bpy.data.scenes)
+        with self.assertRaises(ValueError):
+            generate_scene(replace(SceneSpec(),template="unknown"))
+        with self.assertRaises(ValueError):
+            generate_scene(replace(SceneSpec(),object_kind="sphere"))
+        self.assertEqual(tuple(s.name for s in bpy.data.scenes),before)
+
+    def test_abstract_seed_reproducibility_and_rotation(self):
+        spec = replace(SceneSpec(),template="abstract",object_kind="cube",object_count=4,
+                       object_scale=1.5,rotation_deg=30.0,seed=42)
+        def signature():
+            scene = self.generate(spec)
+            bpy.context.view_layer.update()
+            return sorted((tuple(round(x,5) for x in o.location),
+                           tuple(round(x,5) for x in o.rotation_euler),
+                           tuple(round(x,5) for x in o.dimensions))
+                          for o in scene.objects if o.get("nn_subject"))
+        first = signature()
+        self.assertEqual(len(first),4)
+        self.assertTrue(all(abs(x[1][2]-0.52360)<0.001 for x in first))
+        reset_scene()
+        self.assertEqual(first,signature())
+
+
 if __name__ == "__main__":
     args = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else []
-    if args != ["components"]:
-        raise ValueError("Expected -- components")
+    suites = {"components": ComponentChecks, "generators": GeneratorChecks}
+    if len(args) != 1 or args[0] not in suites:
+        raise ValueError("Expected -- components or -- generators")
     result = unittest.TextTestRunner(verbosity=2).run(
-        unittest.defaultTestLoader.loadTestsFromTestCase(ComponentChecks))
+        unittest.defaultTestLoader.loadTestsFromTestCase(suites[args[0]]))
     if not result.wasSuccessful():
-        raise RuntimeError("Blender component checks failed")
+        raise RuntimeError("Blender scene checks failed")

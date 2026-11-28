@@ -48,3 +48,9 @@ jobs:
       - name: Actual Blender component smoke
         run: |
           "$PWD/blender-5.0.1-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python blender_tests/scene_smoke.py -- components
+      - name: Verify original V3 script matches released blob
+        run: |
+          test "$(git hash-object blender/ai-chip/blender_blue_neon_ai_chip_v3.py)" = "7bedab89006f30774769179b99d661dfd3952599"
+      - name: Actual Blender generator smoke
+        run: |
+          "$PWD/blender-5.0.1-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python blender_tests/scene_smoke.py -- generators
