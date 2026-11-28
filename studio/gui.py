@@ -23,6 +23,7 @@ class Studio(tk.Tk):
         self.geometry("1000x720")
         self.minsize(800, 600)
         self.batch = None
+        self.last_settings = None
         self.folder = ""
         self.jobs = {}
         self.photo = None
@@ -75,6 +76,8 @@ class Studio(tk.Tk):
         self.start_btn.pack(side="left")
         self.cancel_btn = ttk.Button(bar, text="취소", command=self.cancel, state="disabled")
         self.cancel_btn.pack(side="left", padx=6)
+        self.retry_btn = ttk.Button(bar, text="실패·취소 재시도", command=self.retry_failed, state="disabled")
+        self.retry_btn.pack(side="left", padx=6)
         ttk.Button(bar, text="결과 폴더", command=lambda: self.open_result(False)).pack(side="right")
         ttk.Button(bar, text="선택 이미지 열기", command=lambda: self.open_result(True)).pack(side="right", padx=6)
         pane = ttk.Panedwindow(frame, orient="horizontal")
@@ -121,6 +124,19 @@ class Studio(tk.Tk):
         except (ValueError, OSError) as exc:
             messagebox.showerror("설정 확인", str(exc))
             return
+        self.begin_batch(settings)
+
+    def retry_failed(self):
+        if self.batch or self.last_settings is None:
+            return
+        retry = [dict(job) for job in self.jobs.values() if job["status"] in ("failed", "cancelled")]
+        if not retry:
+            return
+        self.begin_batch(self.last_settings, retry)
+
+    def begin_batch(self, settings, retry=None):
+        self.last_settings = settings
+        self.retry_btn.configure(state="disabled")
         self.tree.delete(*self.tree.get_children())
         self.jobs.clear()
         self.log_job = None
@@ -128,8 +144,8 @@ class Studio(tk.Tk):
         self.folder = ""
         self.photo = None
         self.preview_label.configure(image="", text="렌더링 후 이미지를 선택하세요.")
-        self.progress.configure(maximum=settings.count, value=0)
-        self.batch = Batch(settings)
+        self.progress.configure(maximum=settings.count if retry is None else len(retry), value=0)
+        self.batch = Batch(settings, retry)
         self.start_btn.configure(state="disabled")
         self.cancel_btn.configure(state="normal")
         self.status.configure(text="렌더링 준비 중…")
@@ -179,6 +195,7 @@ class Studio(tk.Tk):
                         self.batch = None
                         self.start_btn.configure(state="normal")
                         self.cancel_btn.configure(state="disabled")
+                        self.retry_btn.configure(state="normal" if any(j["status"] in ("failed", "cancelled") for j in jobs) else "disabled")
                         if self.closing:
                             self.destroy()
                             return
