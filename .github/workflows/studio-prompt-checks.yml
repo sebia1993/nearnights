@@ -31,3 +31,20 @@ jobs:
       - name: Full regression suite
         if: always()
         run: python -m unittest discover -s tests -v
+
+  blender-components:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch official Blender 5.0.1 and check digest
+        run: |
+          base=https://download.blender.org/release/Blender5.0
+          file=blender-5.0.1-linux-x64.tar.xz
+          curl --fail --retry 3 -LO "$base/$file"
+          curl --fail --retry 3 -LO "$base/blender-5.0.1.sha256"
+          grep " $file$" blender-5.0.1.sha256 | sha256sum --check -
+          tar -xf "$file"
+      - name: Actual Blender component smoke
+        run: |
+          "$PWD/blender-5.0.1-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python blender_tests/scene_smoke.py -- components

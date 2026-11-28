@@ -16,7 +16,7 @@ Same 100-point weights as approved spec; count package implementation only when 
 | Package | Weight | Implementation points | Verified points | Status |
 |---|---:|---:|---:|---|
 | Prompt analyzer | 15 | 15 | 15 | Implemented; exact source CI passed 3/3 |
-| Common scene | 20 | 0 | 0 | Not started |
+| Common scene | 20 | 0 | 0 | RED component tests authored; execution pending |
 | Three generators | 20 | 0 | 0 | Not started |
 | GUI | 10 | 0 | 0 | Not started |
 | Batch/output | 15 | 0 | 0 | Not started |
@@ -41,3 +41,10 @@ Same 100-point weights as approved spec; count package implementation only when 
 
 ### Consolidation regression evidence
 - Exact consolidated source SHA `6ecd0f0cc972194627acf36d8450cd21b2eb48ea`: [CI 46168288289](https://github.com/sebia1993/nearnights/actions/runs/46168288289), 3/3 Windows/macOS/Linux jobs passed (compile, prompt and full regression). Reused retry/child-process cancellation tests and existing prompt tests are validated on the combined code. Actual Blender cancellation and full-size render remain pending. No additional package completed; 15/100 implementation and 15/100 verified (+0 pp). Next: Task 2 common scene RED/actual Blender checks. The status-only commit does not change validated product code.
+
+## Task 2 — component RED candidate (2026-11-29 02:23 KST)
+- Re-read common guideline, authorized spec/plan/AGENTS and exact consolidation evidence. A source `6ecd0f0cc972194627acf36d8450cd21b2eb48ea`, CI [46168288289](https://github.com/sebia1993/nearnights/actions/runs/46168288289) three jobs passed; starting metadata HEAD `d4448fd643089acc4dc62c54a1ab74000aa5be7b` changed docs/status only. No open PR/issues or active A CI at preflight. B branch and main unchanged.
+- Added `blender_tests/scene_smoke.py` first (seven bpy test methods: linear color, metal/glass/matte/emission, deterministic primitives, unsupported kind, 60 camera projections across five ratios/four views/three placements, background and lighting). Tests exercise real bpy, not mocks. Extended the existing branch-only CI workflow with actual Blender 5.0.1 Linux component smoke using the official checksum-verified distribution, preserving existing cross-platform regression checks.
+- Ruling: camera `bounds` is a nonempty tuple of world-space corners (vectors), copy-space must reserve the appropriate half of the frame, center and safe edge margins enforced; repeated camera/lighting application must not accumulate objects. `add_primitive` takes 1.0 as nominal size, linked mesh with material and at most 2.0 extent per axis; unsupported kinds raise ValueError. World gradient must use a color ramp, studio creates geometry. These clarify existing interfaces, not new feature scope.
+- Container has neither Blender nor bpy. Run command in actual CI: `blender --background --factory-startup --python-exit-code 1 --python blender_tests/scene_smoke.py -- components`. Expected RED: ModuleNotFoundError for studio.scene (not download/checksum or unrelated runtime error). No production scene modules implemented in this commit. Only after observing expected RED, implement Task 2, then verify GREEN and full regression on exact candidate. Do not call this verification completed until that evidence exists.
+- Implementation and verification remain 15/100 each; +0 pp. No release, EXE or notification yet. Next: inspect latest actual component CI job log and follow RED→GREEN. User environment/GPU/visual quality remain separate.
