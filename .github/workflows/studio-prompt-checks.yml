@@ -24,10 +24,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install pinned image dependency
+        run: python -m pip install --only-binary=:all: -r requirements.txt
       - name: Compile
         run: python -m compileall -q studio tests
       - name: Prompt tests
         run: python -m unittest discover -s tests -p test_prompt.py -v
+      - name: Prompt job tests
+        run: python -m unittest discover -s tests -p test_prompt_jobs.py -v
       - name: Full regression suite
         if: always()
         run: python -m unittest discover -s tests -v
