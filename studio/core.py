@@ -72,16 +72,34 @@ def write_json(path, value):
     temp.replace(path)
 
 
-def plan_jobs(settings):
+def plan_jobs(settings, retry_jobs=None):
     settings.validate()
+    seeds = list(range(settings.seed, settings.seed + settings.count))
+    if retry_jobs is not None:
+        chosen = []
+        for job in retry_jobs:
+            if job.get("status") not in ("failed", "cancelled"):
+                continue
+            seed = job.get("seed")
+            if type(seed) is not int or seed not in seeds:
+                raise ValueError("재시도 작업의 Seed가 원래 배치 범위를 벗어났습니다.")
+            for key, value in asdict(settings).items():
+                if key != "seed" and job.get(key) != value:
+                    raise ValueError("재시도 작업의 설정이 원래 배치와 일치하지 않습니다.")
+            if seed in chosen:
+                raise ValueError("중복 재시도 Seed입니다.")
+            chosen.append(seed)
+        seeds = chosen
+        if not seeds:
+            raise ValueError("재시도할 실패 또는 취소 작업이 없습니다.")
     directory = Path(settings.output).expanduser().resolve()
     directory.mkdir(parents=True, exist_ok=True)
     batch = directory / (time.strftime("nearnights_%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:8])
     batch.mkdir(exist_ok=False)
     jobs = []
-    for index in range(settings.count):
-        name = f"ai_chip_{settings.palette}_{settings.seed+index}_{index+1:03d}"
-        job = dict(asdict(settings), seed=settings.seed+index, index=index+1,
+    for index, seed in enumerate(seeds):
+        name = f"ai_chip_{settings.palette}_{seed}_{index+1:03d}"
+        job = dict(asdict(settings), seed=seed, index=index+1,
                    source=str(SCRIPT), image=str(batch / (name + ".png")),
                    status="queued", log=str(batch / (name + ".log")),
                    config=str(batch / (name + ".json")))
@@ -126,8 +144,9 @@ def launch_blender(args, log):
 
 
 class Batch:
-    def __init__(self, settings):
+    def __init__(self, settings, retry_jobs=None):
         self.settings = settings
+        self.retry_jobs = None if retry_jobs is None else [dict(job) for job in retry_jobs]
         self.events = queue.Queue()
         self.cancel_event = threading.Event()
         self.thread = None
@@ -158,6 +177,7 @@ class Batch:
                             process.wait()
                         return "cancelled"
                 if process.returncode != 0:
+                    job["error"] = f"Blender exited with code {process.returncode}"
                     return "failed"
         image = Path(job["image"])
         try:
@@ -174,7 +194,7 @@ class Batch:
         jobs = []
         batch = None
         try:
-            batch, jobs = plan_jobs(self.settings)
+            batch, jobs = plan_jobs(self.settings, self.retry_jobs)
             self.emit("batch", str(batch))
             for job in jobs:
                 self.emit("job", dict(job))

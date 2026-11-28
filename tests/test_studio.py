@@ -7,6 +7,7 @@ from unittest.mock import patch
 from studio.core import Settings, plan_jobs, command, Batch, png_dimensions
 import struct
 import zlib
+import time
 
 
 class StudioTests(unittest.TestCase):
@@ -76,6 +77,64 @@ class StudioTests(unittest.TestCase):
             self.assertEqual([j["status"] for j in jobs], ["completed", "failed", "cancelled"])
             self.assertTrue(Path(jobs[0]["image"]).exists())
             self.assertFalse(Path(jobs[1]["image"]).exists())
+
+
+    def test_retry_keeps_original_seeds_and_success_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            settings = Settings(sys.executable, directory, count=4, seed=30, palette="violet", percent=50)
+            original, jobs = plan_jobs(settings)
+            for job, state in zip(jobs, ("completed", "failed", "completed", "cancelled")):
+                job["status"] = state
+                if state == "completed":
+                    Path(job["image"]).write_bytes(b"original result")
+            retry, new_jobs = plan_jobs(settings, jobs)
+            self.assertNotEqual(original, retry)
+            self.assertEqual([j["seed"] for j in new_jobs], [31, 33])
+            self.assertEqual([j["palette"] for j in new_jobs], ["violet", "violet"])
+            self.assertEqual([j["percent"] for j in new_jobs], [50, 50])
+            self.assertTrue(all(j["status"] == "queued" for j in new_jobs))
+            self.assertEqual(Path(jobs[0]["image"]).read_bytes(), b"original result")
+            self.assertEqual(Path(jobs[2]["image"]).read_bytes(), b"original result")
+            for job in new_jobs:
+                self.assertEqual(Path(job["image"]).parent, retry)
+            new_jobs[0]["status"] = "failed"
+            _, again = plan_jobs(settings, new_jobs)
+            self.assertEqual([j["seed"] for j in again], [31])
+
+    def test_retry_rejects_foreign_and_duplicate_jobs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            settings = Settings(sys.executable, directory, count=2)
+            _, jobs = plan_jobs(settings)
+            job = dict(jobs[0], status="failed")
+            for invalid in ([dict(job, seed=999)], [dict(job, palette="amber")],
+                            [job, job], [dict(job, status="completed")]):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    plan_jobs(settings, invalid)
+
+    def test_live_subprocess_cancel_removes_partial_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            settings = Settings(sys.executable, directory, count=2)
+            batch = Batch(settings)
+            def slow_command(_settings, job):
+                return [sys.executable, "-c",
+                        "from pathlib import Path; import sys,time; Path(sys.argv[1]).write_bytes(b'partial'); time.sleep(60)",
+                        job["image"]]
+            with patch("studio.core.command", side_effect=slow_command):
+                batch.start()
+                try:
+                    deadline = time.monotonic() + 10
+                    while time.monotonic() < deadline and not list(Path(directory).glob("*/*.png")):
+                        time.sleep(.05)
+                    self.assertTrue(list(Path(directory).glob("*/*.png")), "Child never started")
+                    batch.cancel()
+                    batch.thread.join(10)
+                    self.assertFalse(batch.thread.is_alive(), "Batch failed to stop")
+                finally:
+                    batch.cancel()
+                    batch.thread.join(10)
+            jobs = json.loads(next(Path(directory).glob("*/manifest.json")).read_text(encoding="utf-8"))
+            self.assertEqual([j["status"] for j in jobs], ["cancelled", "cancelled"])
+            self.assertFalse(list(Path(directory).glob("*/*.png")))
 
 
 if __name__ == "__main__":
