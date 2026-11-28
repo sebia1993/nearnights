@@ -22,3 +22,7 @@ Same 100-point weights as approved spec; count package implementation only when 
 | Batch/output | 15 | 0 | 0 | Not started |
 | Verification | 15 | 0 | 0 | Not started |
 | Package/release | 5 | 0 | 0 | Not started |
+
+## Task 1 — RED observed, implementation candidate
+- RED: [CI 46164854128](https://github.com/sebia1993/nearnights/actions/runs/46164854128), exact test-only SHA 24ac33edd3691b48279a3aa462466e4f4162047d. All three OS jobs failed at the intended absent module; Ubuntu log: ModuleNotFoundError: No module named 'studio.prompt'. Existing five legacy tests passed. No failure suppressed.
+- Added studio/prompt/{__init__,schema,validator,vocabulary,parser}.py; strict typed schema and bilingual conservative parser. GREEN and full regression pending on resulting commit. Do not count Task 1 verified or complete before CI success. Resume with exact candidate CI and systematic debugging if failures.
