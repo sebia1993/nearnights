@@ -1,0 +1,33 @@
+name: Blender prompt generation checks
+on:
+  push:
+    branches: [feature/blender-prompt-generation]
+    paths-ignore:
+      - 'docs/**'
+      - 'status/**'
+      - 'AGENTS.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: prompt-checks-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile
+        run: python -m compileall -q studio tests
+      - name: Prompt tests
+        run: python -m unittest discover -s tests -p test_prompt.py -v
+      - name: Full regression suite
+        if: always()
+        run: python -m unittest discover -s tests -v
