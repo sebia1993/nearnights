@@ -63,10 +63,28 @@ def apply_palette(scene, palette):
 
 
 def main():
-    config = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text(encoding="utf-8"))
+    config_path = Path(sys.argv[sys.argv.index("--") + 1])
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from studio.core import SCRIPT, validate_job
+    spec = validate_job(config, config_path)
     if bpy.app.version < (4, 2, 0):
         raise RuntimeError("Blender 4.2 or newer is required")
-    namespace = runpy.run_path(config["source"])
+    if spec is not None:
+        from studio.generators.registry import generate_scene
+        scene = generate_scene(spec)
+        configure_device(scene, config["device"])
+        scene.render.filepath = config["image"]
+        scene.render.use_file_extension = True
+        if spec.save_blend:
+            bpy.context.preferences.filepaths.save_version = 0
+            bpy.ops.wm.save_as_mainfile(filepath=config["blend"])
+        bpy.ops.render.render(write_still=True, scene=scene.name)
+        if not Path(config["image"]).is_file():
+            raise RuntimeError("Renderer returned without creating image")
+        print("RENDER_COMPLETE=" + config["image"], flush=True)
+        return
+    namespace = runpy.run_path(str(SCRIPT))
     scene = namespace["scene"]
     apply_palette(scene, config["palette"])
     if config["vary_camera"]:

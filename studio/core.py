@@ -1,5 +1,7 @@
 """Pure Python job planning and subprocess execution (no Blender dependency)."""
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, fields
+from .prompt.schema import SceneSpec
+from .rendering.variation import variant_spec
 from pathlib import Path
 import json
 import os
@@ -47,6 +49,8 @@ class Settings:
     samples: int = 32
     device: str = "AUTO"
     vary_camera: bool = True
+    scene_spec: dict | None = None
+    prompt_text: str = ""
 
     def validate(self):
         executable = Path(self.blender).expanduser()
@@ -60,8 +64,14 @@ class Settings:
             raise ValueError("생성 수량 1~100, Samples 1~4096 범위입니다.")
         if self.percent not in (25, 50, 100):
             raise ValueError("해상도는 25, 50, 100% 중 선택하세요.")
-        if not 0 <= self.seed <= 2147483647 - self.count:
+        if type(self.seed) is not int or not 0 <= self.seed <= 2147483647 - self.count + 1:
             raise ValueError("Seed 범위를 확인하세요.")
+        if type(self.prompt_text) is not str or len(self.prompt_text) > 4096:
+            raise ValueError("Invalid prompt metadata")
+        if self.scene_spec is not None:
+            spec = SceneSpec.from_dict(self.scene_spec)
+            if (self.seed, self.count, self.percent, self.samples) != (spec.seed, spec.count, spec.percent, spec.samples):
+                raise ValueError("Batch settings and scene spec disagree")
         if not SCRIPT.is_file() or not RUNNER.is_file():
             raise ValueError("필수 Blender 스크립트를 찾을 수 없습니다.")
 
@@ -74,6 +84,7 @@ def write_json(path, value):
 
 def plan_jobs(settings, retry_jobs=None):
     settings.validate()
+    base_spec = SceneSpec.from_dict(settings.scene_spec) if settings.scene_spec is not None else None
     seeds = list(range(settings.seed, settings.seed + settings.count))
     if retry_jobs is not None:
         chosen = []
@@ -86,6 +97,11 @@ def plan_jobs(settings, retry_jobs=None):
             for key, value in asdict(settings).items():
                 if key != "seed" and job.get(key) != value:
                     raise ValueError("재시도 작업의 설정이 원래 배치와 일치하지 않습니다.")
+            if base_spec is not None:
+                if SceneSpec.from_dict(job.get("resolved_spec")) != variant_spec(base_spec, seed - settings.seed):
+                    raise ValueError("Retry scene does not match original variant")
+                if "source" in job or "script" in job:
+                    raise ValueError("Unexpected script field")
             if seed in chosen:
                 raise ValueError("중복 재시도 Seed입니다.")
             chosen.append(seed)
@@ -98,18 +114,87 @@ def plan_jobs(settings, retry_jobs=None):
     batch.mkdir(exist_ok=False)
     jobs = []
     for index, seed in enumerate(seeds):
-        name = f"ai_chip_{settings.palette}_{seed}_{index+1:03d}"
+        spec = variant_spec(base_spec, seed - settings.seed) if base_spec is not None else None
+        name = (f"{spec.template}_{spec.object_kind}" if spec else f"ai_chip_{settings.palette}") + f"_{seed}_{index+1:03d}"
+        suffix = ".jpg" if spec and spec.image_format == "JPEG" else ".png"
         job = dict(asdict(settings), seed=seed, index=index+1,
-                   source=str(SCRIPT), image=str(batch / (name + ".png")),
-                   status="queued", log=str(batch / (name + ".log")),
-                   config=str(batch / (name + ".json")))
+                   image=str(batch / (name + suffix)), status="queued",
+                   log=str(batch / (name + ".log")), config=str(batch / (name + ".json")),
+                   thumbnail=str(batch / (name + "_thumb.png")), engine_version="0.2.0")
+        if spec is not None:
+            job["resolved_spec"] = spec.to_dict()
+            job["blend"] = str(batch / (name + ".blend")) if spec.save_blend else None
+        else:
+            job["source"] = str(SCRIPT)
         write_json(Path(job["config"]), job)
         jobs.append(job)
     write_json(batch / "manifest.json", jobs)
     return batch, jobs
 
 
+def plan_retry(settings, prior_jobs):
+    return plan_jobs(settings, prior_jobs)
+
+
+def validate_job(job, config_path=None):
+    if type(job) is not dict:
+        raise ValueError("Invalid job")
+    common = {f.name for f in fields(Settings)} | {"index", "image", "status", "log", "config", "thumbnail", "engine_version"}
+    prompt = job.get("scene_spec") is not None
+    allowed = common | ({"resolved_spec", "blend"} if prompt else {"source"})
+    if set(job) != allowed:
+        raise ValueError("Unexpected job fields")
+    if job["device"] not in DEVICES or job["palette"] not in PALETTES:
+        raise ValueError("Invalid job device or palette")
+    if type(job["seed"]) is not int or not 0 <= job["seed"] <= 2147483647:
+        raise ValueError("Invalid job seed")
+    if type(job["index"]) is not int or not 1 <= job["index"] <= 100:
+        raise ValueError("Invalid job index")
+    if type(job["samples"]) is not int or not 1 <= job["samples"] <= 4096 or type(job["percent"]) is not int or job["percent"] not in (25, 50, 100):
+        raise ValueError("Invalid job render quality")
+    if type(job["vary_camera"]) is not bool or type(job["prompt_text"]) is not str or len(job["prompt_text"]) > 4096:
+        raise ValueError("Invalid job metadata")
+    if prompt:
+        base = SceneSpec.from_dict(job["scene_spec"])
+        spec = SceneSpec.from_dict(job["resolved_spec"])
+        if spec != variant_spec(base, job["seed"] - base.seed):
+            raise ValueError("Resolved scene does not match validated base")
+        if (job["count"], job["percent"], job["samples"]) != (base.count, base.percent, base.samples):
+            raise ValueError("Render settings mismatch")
+        prefix = f"{spec.template}_{spec.object_kind}"
+        suffix = ".jpg" if spec.image_format == "JPEG" else ".png"
+    else:
+        if Path(job["source"]).resolve() != SCRIPT.resolve():
+            raise ValueError("Untrusted manual source")
+        spec = None
+        prefix, suffix = f"ai_chip_{job['palette']}", ".png"
+    config = Path(job["config"]).resolve()
+    root = Path(job["output"]).expanduser().resolve()
+    if config.parent.parent != root or not config.parent.name.startswith("nearnights_"):
+        raise ValueError("Job config outside batch directory")
+    if config_path is not None and Path(config_path).resolve() != config:
+        raise ValueError("Job config path mismatch")
+    stem = f"{prefix}_{job['seed']}_{job['index']:03d}"
+    expected = {"config": stem + ".json", "image": stem + suffix,
+                "log": stem + ".log", "thumbnail": stem + "_thumb.png"}
+    if spec and spec.save_blend:
+        expected["blend"] = stem + ".blend"
+    elif prompt and job["blend"] is not None:
+        raise ValueError("Unexpected blend path")
+    for key, name in expected.items():
+        target = Path(job[key])
+        if target.is_symlink() or target.resolve() != config.parent / name:
+            raise ValueError("Unsafe job path")
+    return spec
+
+
 def command(settings, job):
+    validate_job(job)
+    for key, value in asdict(settings).items():
+        if key != "seed" and job[key] != value:
+            raise ValueError("Job settings mismatch")
+    if not settings.seed <= job["seed"] < settings.seed + settings.count:
+        raise ValueError("Job seed outside batch")
     return [str(Path(settings.blender).expanduser().resolve()), "--background",
             "--factory-startup", "--python-exit-code", "1", "--python", str(RUNNER),
             "--", job["config"]]
@@ -181,10 +266,17 @@ class Batch:
                     return "failed"
         image = Path(job["image"])
         try:
-            expected = (6000 * job["percent"] // 100, 4000 * job["percent"] // 100)
-            if png_dimensions(image) != expected:
-                job["error"] = "PNG resolution mismatch"
-                return "failed"
+            from .rendering.export import inspect_output
+            from .rendering.thumbnails import make_thumbnail
+            spec = SceneSpec.from_dict(job["resolved_spec"]) if job.get("resolved_spec") else None
+            width, height = (spec.width, spec.height) if spec else (6000, 4000)
+            expected = (width * job["percent"] // 100, height * job["percent"] // 100)
+            inspect_output(image, *expected, spec.image_format if spec else "PNG")
+            if spec and spec.save_blend:
+                blend = Path(job["blend"])
+                if not blend.is_file() or blend.stat().st_size == 0:
+                    raise ValueError("Missing Blender project")
+            make_thumbnail(image, Path(job["thumbnail"]))
         except (OSError, ValueError) as exc:
             job["error"] = str(exc)
             return "failed"
@@ -207,12 +299,16 @@ class Batch:
                     self.emit("job", dict(job))
                     try:
                         job["status"] = self._render(job)
-                    except (OSError, subprocess.SubprocessError) as exc:
+                    except (OSError, ValueError, subprocess.SubprocessError) as exc:
                         job["status"] = "failed"
                         job["error"] = str(exc)
                 # Never present partial output as a completed stock image.
                 if job["status"] != "completed":
-                    Path(job["image"]).unlink(missing_ok=True)
+                    for key in ("image", "blend", "thumbnail"):
+                        if job.get(key):
+                            Path(job[key]).unlink(missing_ok=True)
+                    if job.get("blend"):
+                        Path(job["blend"] + "1").unlink(missing_ok=True)
                 write_json(batch / "manifest.json", jobs)
                 self.emit("job", dict(job))
         except Exception as exc:
