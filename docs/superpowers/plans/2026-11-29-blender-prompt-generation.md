@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.10+, Tkinter, Blender 4.2+ 대상 (5.0.1 CI), Cycles, Pillow(검토 후 고정), PyInstaller, unittest, GitHub Actions.
 
-**Spec:** [docs/superpowers/specs/2026-11-29-blender-prompt-generation-design.md](../../specs/2026-11-29-blender-prompt-generation-design.md)
+**Spec:** [docs/superpowers/specs/2026-11-29-blender-prompt-generation-design.md](../specs/2026-11-29-blender-prompt-generation-design.md)
 
 ## Global Constraints
 - 작업 브랜치 feature/blender-prompt-generation; 기준 SHA 73510cfc0a3135cd18ac487e2c04ea6af23ae569. 기존 feature/stock-image-studio 자동 작업과 충돌 방지. main, upstream, 원본 Blender V3, v0.1.0 릴리즈 불변. 병합 시 최신 HEAD 확인.
