@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from studio.local_ai.config import RuntimeConfig, load_runtime_config, save_runtime_config
+from studio.local_ai.config import RuntimeConfig, load_runtime_config, save_runtime_config, validate_runtime
 
 
 class ConfigTests(unittest.TestCase):
@@ -24,7 +24,10 @@ class ConfigTests(unittest.TestCase):
         with patch.dict('os.environ', {'LOCALAPPDATA': str(self.root)}):
             path = save_runtime_config(self.config)
             self.assertEqual(path, self.root / 'NearNights' / 'LocalAI' / 'runtime.json')
-            self.assertEqual(load_runtime_config(), self.config)
+            self.assertEqual(load_runtime_config(), validate_runtime(self.config))
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(Path(saved["root"]), self.root.resolve())
+            self.assertEqual(Path(saved["output"]), self.output.resolve())
             self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['schema'], 1)
 
     def test_rejects_invalid_or_unexpected_fields(self):

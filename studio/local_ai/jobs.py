@@ -1,0 +1,173 @@
+"""Persistent local AI job ledger. A claim is durable before any engine POST."""
+from contextlib import contextmanager
+from dataclasses import asdict, replace
+from pathlib import Path
+from datetime import datetime, timezone
+import json
+import sqlite3
+import uuid
+
+from .client import prompt_uuid
+from .workflow import GenerationRequest, validate_request
+
+ACTIVE = ('unknown', 'submitted', 'running')
+TERMINAL = ('completed', 'failed', 'cancelled')
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+class JobStore:
+    """One transaction per mutation; never automatically requeue an uncertain job."""
+    def __init__(self, db: Path):
+        self.db = Path(db).resolve()
+        self.db.parent.mkdir(parents=True, exist_ok=True)
+        with self._connection() as conn:
+            conn.execute('PRAGMA journal_mode=WAL')
+            with conn:
+                version = conn.execute('PRAGMA user_version').fetchone()[0]
+                if version not in (0, 1):
+                    raise ValueError('Unsupported Local AI job database schema')
+                conn.execute('''CREATE TABLE IF NOT EXISTS jobs (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id TEXT NOT NULL UNIQUE, batch_id TEXT NOT NULL,
+                    client_id TEXT NOT NULL UNIQUE, prompt_id TEXT UNIQUE,
+                    request_json TEXT NOT NULL, ordinal INTEGER NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('queued','unknown','submitted','running','completed','failed','cancelled')),
+                    cancel_requested INTEGER NOT NULL DEFAULT 0,
+                    retry_of TEXT REFERENCES jobs(id), output_path TEXT,
+                    error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                )''')
+                conn.execute('PRAGMA user_version=1')
+
+    @contextmanager
+    def _connection(self):
+        conn = sqlite3.connect(self.db, timeout=10)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute('PRAGMA foreign_keys=ON')
+            yield conn
+        finally:
+            conn.close()
+
+    @contextmanager
+    def _write(self):
+        with self._connection() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            try:
+                yield conn
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
+
+    @staticmethod
+    def _read(conn, job_id):
+        row = conn.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()
+        if row is None:
+            raise ValueError('Unknown Local AI job')
+        return row
+
+    @staticmethod
+    def _decode(row):
+        result = dict(row)
+        result['request'] = validate_request(GenerationRequest(**json.loads(result.pop('request_json'))))
+        result['cancel_requested'] = bool(result['cancel_requested'])
+        return result
+
+    @staticmethod
+    def _insert(conn, request, batch_id, ordinal, retry_of=None):
+        job_id, stamp = uuid.uuid4().hex, now()
+        conn.execute('''INSERT INTO jobs (id,batch_id,client_id,request_json,ordinal,status,retry_of,created_at,updated_at)
+                        VALUES (?,?,?,?,?,'queued',?,?,?)''',
+                     (job_id, batch_id, str(uuid.uuid4()), json.dumps(asdict(request), ensure_ascii=False, allow_nan=False),
+                      ordinal, retry_of, stamp, stamp))
+        return job_id
+
+    def enqueue(self, request: GenerationRequest) -> list[str]:
+        request = validate_request(request)
+        batch = uuid.uuid4().hex
+        with self._write() as conn:
+            return [self._insert(conn, replace(request, count=1, seed=request.seed+i), batch, i+1)
+                    for i in range(request.count)]
+
+    def get(self, job_id: str) -> dict:
+        with self._connection() as conn:
+            return self._decode(self._read(conn, job_id))
+
+    def list_jobs(self) -> list[dict]:
+        with self._connection() as conn:
+            return [self._decode(row) for row in conn.execute('SELECT * FROM jobs ORDER BY seq')]
+
+    def claim_next(self):
+        """Record dispatch intent before network I/O. Unknown blocks subsequent claims."""
+        with self._write() as conn:
+            if conn.execute("SELECT 1 FROM jobs WHERE status IN ('unknown','submitted','running') LIMIT 1").fetchone():
+                return None
+            row = conn.execute("SELECT id FROM jobs WHERE status='queued' ORDER BY seq LIMIT 1").fetchone()
+            if row is None:
+                return None
+            conn.execute("UPDATE jobs SET status='unknown', updated_at=? WHERE id=?", (now(), row['id']))
+            return self._decode(self._read(conn, row['id']))
+
+    def bind_prompt(self, job_id: str, prompt_id: str):
+        prompt_id = prompt_uuid(prompt_id)
+        with self._write() as conn:
+            row = self._read(conn, job_id)
+            if row['status'] != 'unknown' or row['prompt_id'] not in (None, prompt_id):
+                raise ValueError('Cannot bind a different prompt to this job')
+            try:
+                conn.execute("UPDATE jobs SET prompt_id=?,status='submitted',error=NULL,updated_at=? WHERE id=?",
+                             (prompt_id, now(), job_id))
+            except sqlite3.IntegrityError as exc:
+                raise ValueError('Prompt already belongs to a different job') from exc
+
+    def _transition(self, job_id, allowed, target, *, error=None, path=None, require_prompt=False, cancel=None):
+        with self._write() as conn:
+            row = self._read(conn, job_id)
+            if row['status'] not in allowed or (require_prompt and not row['prompt_id']):
+                raise ValueError('Invalid job state transition')
+            if cancel is not None and bool(row['cancel_requested']) != cancel:
+                raise ValueError('Unexpected cancellation state')
+            conn.execute('UPDATE jobs SET status=?,error=?,output_path=?,updated_at=? WHERE id=?',
+                         (target, error, path, now(), job_id))
+
+    def mark_running(self, job_id: str):
+        self._transition(job_id, ('submitted', 'running'), 'running', require_prompt=True)
+
+    def mark_unknown(self, job_id: str, error: str):
+        self._transition(job_id, ACTIVE, 'unknown', error=str(error)[:500])
+
+    def mark_failed(self, job_id: str, error: str):
+        """Call only on a definite rejection or definite failed execution."""
+        self._transition(job_id, ACTIVE, 'failed', error=str(error)[:500])
+
+    def mark_completed(self, job_id: str, output_path: str):
+        """Controller must validate and persist the output before calling this."""
+        if not isinstance(output_path, str) or not output_path.strip():
+            raise ValueError('Missing verified output path')
+        self._transition(job_id, ('submitted', 'running'), 'completed', path=output_path,
+                         require_prompt=True, cancel=False)
+
+    def request_cancel(self, job_id: str):
+        """Only queued local jobs are cancelled immediately; active requests need evidence."""
+        with self._write() as conn:
+            row = self._read(conn, job_id)
+            if row['status'] in TERMINAL:
+                raise ValueError('Job already finished')
+            status = 'cancelled' if row['status'] == 'queued' else row['status']
+            conn.execute('UPDATE jobs SET status=?,cancel_requested=1,updated_at=? WHERE id=?',
+                         (status, now(), job_id))
+
+    def confirm_cancelled(self, job_id: str):
+        """Call only after controller confirms safe cancellation or terminal engine state."""
+        self._transition(job_id, ACTIVE, 'cancelled', cancel=True)
+
+    def retry(self, job_id: str) -> str:
+        with self._write() as conn:
+            row = self._read(conn, job_id)
+            if row['status'] not in ('failed', 'cancelled'):
+                raise ValueError('Only definite failed or cancelled jobs can be retried')
+            request = self._decode(row)['request']
+            return self._insert(conn, request, uuid.uuid4().hex, 1, retry_of=job_id)
