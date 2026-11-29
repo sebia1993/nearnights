@@ -21,7 +21,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install pinned Local AI image dependency
-        run: python -m pip install --only-binary=:all: -r requirements-local-ai.txt
+        run: |
+          python -m pip install --only-binary=:all: -r requirements-local-ai.txt
       - name: Compile
         run: python -m compileall -q studio tests
       - name: Local runtime tests
