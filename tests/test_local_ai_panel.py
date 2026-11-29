@@ -149,6 +149,35 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(self.panel.tree.item('b', 'values')[-1], '완료')
         self.assertIn('1/2', self.panel.summary.get())
 
+    def test_selected_batch_summary_uses_persisted_job_store_and_retry_batch(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from studio.local_ai.jobs import JobStore
+        from studio.local_ai.workflow import GenerationRequest
+
+        with TemporaryDirectory() as folder:
+            db = Path(folder) / 'jobs.db'
+            store = JobStore(db)
+            request = GenerationRequest(prompt_original='test', prompt_effective='test', negative='',
+                                        model_id='base.safetensors', width=512, height=512,
+                                        steps=1, cfg=7, seed=11, count=4)
+            first, second, third, fourth = store.enqueue(request)
+            store.request_cancel(second)
+            retry = store.retry(second)
+            self.assertEqual(store.claim_next()['id'], first)
+            rows = JobStore(db).list_jobs()
+            self.panel.show_jobs(rows)
+            self.panel.tree.selection_set(first)
+            self.panel._selection_changed()
+            self.assertIn('완료 0/4 · 대기 2 · 실행 0 · 실패 0 · 취소 1 · 확인 필요 1',
+                          self.panel.batch_summary.get())
+            self.panel.tree.selection_set(retry)
+            self.panel._selection_changed()
+            self.assertIn('완료 0/1 · 대기 1', self.panel.batch_summary.get())
+            self.assertIn('0/5', self.panel.summary.get())
+            self.panel.show_jobs([])
+            self.assertEqual(self.panel.batch_summary.get(), '작업 선택 시 배치별 진행률 표시')
+
     def test_cancel_and_retry_only_allowed_states(self):
         job = dict(id='a', status='unknown', cancel_requested=False, request=SimpleNamespace(seed=7, steps=20))
         self.panel.show_jobs([job, dict(job, id='b', status='failed')])

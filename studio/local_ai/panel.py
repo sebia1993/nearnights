@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog
 
 from .options import GenerationOptions
+from .batch_summary import selected_batch_summary
 
 
 def create_session():
@@ -55,6 +56,7 @@ class LocalAIPanel(ttk.Frame):
         self.exit_locked = False
         self.status = tk.StringVar(self, '설정 저장 후 연결하세요. 자동 실행하지 않습니다.')
         self.summary = tk.StringVar(self, '완료 0/0')
+        self.batch_summary = tk.StringVar(self, '작업 선택 시 배치별 진행률 표시')
         self.confirm_model = tk.BooleanVar(self, False)
         self.vars = {k: tk.StringVar(self, v) for k, v in dict(model_id='', width='1024', height='1024', steps='20', cfg='7', seed='0', count='1').items()}
         self._build()
@@ -112,7 +114,7 @@ class LocalAIPanel(ttk.Frame):
         self.tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right', fill='y')
         self.tree.pack(fill='both', expand=True)
-        self.tree.bind('<<TreeviewSelect>>', lambda _: self._buttons())
+        self.tree.bind('<<TreeviewSelect>>', self._selection_changed)
         results = ttk.Frame(self)
         results.grid(row=7, column=0, sticky='ew')
         ttk.Label(results, textvariable=self.summary).pack(side='left')
@@ -120,6 +122,7 @@ class LocalAIPanel(ttk.Frame):
         self.export_button = ttk.Button(results, text='PNG/JPEG 내보내기', command=self.export)
         self.export_button.pack(side='right')
         self.preview_button.pack(side='right', padx=4)
+        ttk.Label(self, textvariable=self.batch_summary, wraplength=720).grid(row=8, column=0, sticky='w', pady=4)
 
     def connect(self):
         if self.exit_locked or self.launch is not None or (self.session is not None and not self.session.join()):
@@ -178,6 +181,11 @@ class LocalAIPanel(ttk.Frame):
     def selected(self):
         selection = self.tree.selection()
         return self.jobs.get(selection[0]) if selection else None
+
+    def _selection_changed(self, _event=None):
+        row = self.selected()
+        self.batch_summary.set(selected_batch_summary(self.jobs.values(), row['id'] if row else None))
+        self._buttons()
 
     def cancel(self):
         row = self.selected()
@@ -243,7 +251,7 @@ class LocalAIPanel(ttk.Frame):
             else:
                 self.tree.insert('', 'end', iid=key, values=values)
         self.summary.set(f"완료 {sum(r['status'] == 'completed' for r in rows)}/{len(rows)} · 누적 작업 기준")
-        self._buttons()
+        self._selection_changed()
 
     def poll_once(self):
         if self.launch is not None and self.launch.done():
