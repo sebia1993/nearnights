@@ -82,7 +82,7 @@ def exercise_cpu_smoke(runtime, controller, request, *, observe, verify, read,
     return evidence
 
 
-def run_cpu_smoke(config, evidence_parent, model_id, *, consent=False, timeout=3600):
+def run_cpu_smoke(config, evidence_parent, model_id, *, source_sha, consent=False, timeout=3600):
     """Real-engine entry point: no model download, no existing ledger reuse."""
     from pathlib import Path
     from tempfile import mkdtemp
@@ -100,14 +100,19 @@ def run_cpu_smoke(config, evidence_parent, model_id, *, consent=False, timeout=3
     from .results import _verified
     from .runtime import RuntimeController
     from .runtime_evidence import runtime_evidence
+    from .source_evidence import source_evidence
     from .workflow import GenerationRequest, validate_request
 
     if consent is not True or config.managed is not True or config.profile != 'CPU':
         raise ValueError('Explicit license consent and a managed CPU runtime are required')
+    source_root = Path(__file__).resolve().parents[2]
+    source_before = source_evidence(source_root, source_sha)
     config = validate_runtime(config)
     parent = Path(evidence_parent).resolve(strict=True)
     if not parent.is_dir() or str(parent.anchor).startswith(('\\\\', '//')):
         raise ValueError('Select an existing local evidence directory')
+    if parent.is_relative_to(source_root):
+        raise ValueError('Select an evidence directory outside the source checkout')
     request = validate_request(GenerationRequest('A red cube on a white table',
                                'A red cube on a white table', '', model_id,
                                width=512, height=512, steps=1, count=1, seed=0))
@@ -139,6 +144,11 @@ def run_cpu_smoke(config, evidence_parent, model_id, *, consent=False, timeout=3
                                       verify=verify, read=read, check=binding.check,
                                       consent=consent, timeout=timeout)
         binding.check()
+        source_after = source_evidence(source_root, source_sha)
+        if source_before != source_after:
+            raise ValueError('Source or host observation changed during smoke; retain run files')
+        evidence['schema'] = 2
+        evidence['source'] = source_after
         with (run / 'cpu-smoke.json').open('x', encoding='utf-8') as stream:
             json.dump(evidence, stream, ensure_ascii=False, allow_nan=False, indent=2)
     return run / 'cpu-smoke.json'
@@ -149,6 +159,7 @@ def main():
     from pathlib import Path
 
     parser = argparse.ArgumentParser(description='Observe one real local SDXL CPU smoke image (not a release gate).')
+    parser.add_argument('--source-sha', required=True, help='Exact expected clean source checkout commit (40 lowercase hex).')
     parser.add_argument('--runtime-root', type=Path, required=True)
     parser.add_argument('--evidence-dir', type=Path, required=True)
     parser.add_argument('--model-root', type=Path)
@@ -162,7 +173,7 @@ def main():
     config = RuntimeConfig(args.runtime_root, args.port, 'CPU', True,
                            args.evidence_dir, args.model_root)
     print(run_cpu_smoke(config, args.evidence_dir, args.model,
-                        consent=args.accept_model_license, timeout=args.timeout))
+                        source_sha=args.source_sha, consent=args.accept_model_license, timeout=args.timeout))
 
 
 if __name__ == '__main__':
