@@ -121,6 +121,10 @@ class LocalAISession:
     def _drain(self):
         # Limit command processing so HTTP reconciliation cannot be starved.
         for _ in range(8):
+            # Recheck before dequeue so a mismatch leaves pending futures for
+            # _run to fail without executing further commands.
+            if self._binding is not None:
+                self._binding.check()
             try:
                 action, args, future = self._commands.get_nowait()
             except Empty:

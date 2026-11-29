@@ -130,11 +130,6 @@ class BindingTests(unittest.TestCase):
         self.assertFalse(dispatched.is_set())
         self.assertEqual(session.error, 'ConfigurationMismatch')
 
-
-if __name__ == '__main__':
-    unittest.main()
-
-
     def test_checkpoint_folder_identity_is_bound_and_cannot_be_switched(self):
         self.config.managed = True
         models = self.root / 'models'
@@ -155,3 +150,50 @@ if __name__ == '__main__':
         self.write("INSERT INTO jobs VALUES ('job', 'queued')")
         self.config.checkpoint_root = None
         self.bind().check()
+
+    def test_checkpoint_replacement_between_commands_prevents_enqueue(self):
+        self.config.managed = True
+        models = self.root / 'models'
+        models.mkdir()
+        self.config.checkpoint_root = models
+        first_tick, lookup_entered, release_lookup = Event(), Event(), Event()
+
+        def lookup():
+            lookup_entered.set()
+            if not release_lookup.wait(5):
+                raise RuntimeError('Test timed out')
+            models.rename(self.root / 'original-models')
+            models.mkdir()
+            return ['base.safetensors']
+
+        def enqueue(_request):
+            self.write("INSERT INTO jobs VALUES ('unexpected', 'queued')")
+            return ['unexpected']
+
+        store = SimpleNamespace(db=self.db, list_jobs=lambda: [], enqueue=enqueue)
+        runtime = SimpleNamespace(config=self.config, start=lambda: None,
+                                  owns_process=lambda: False)
+        controller = SimpleNamespace(store=store, events=Queue(), run_pending=first_tick.set,
+                                     client=SimpleNamespace(available_models=lookup))
+        worker = JobWorker(controller, SimpleNamespace(close=lambda: None))
+        session = LocalAISession(worker, runtime)
+        session.start()
+        try:
+            self.assertTrue(first_tick.wait(5))
+            refresh = session.submit('models')
+            self.assertTrue(lookup_entered.wait(5))
+            late = session.submit('enqueue', object())
+        finally:
+            release_lookup.set()
+        self.assertEqual(refresh.result(timeout=5), ['base.safetensors'])
+        self.assertTrue(session.join(5))
+        self.assertEqual(session.error, 'ConfigurationMismatch')
+        with self.assertRaises(RuntimeError):
+            late.result(timeout=5)
+        with sqlite3.connect(self.db) as conn:
+            self.assertEqual(conn.execute('SELECT * FROM jobs').fetchall(), [])
+        conn.close()
+
+
+if __name__ == '__main__':
+    unittest.main()
