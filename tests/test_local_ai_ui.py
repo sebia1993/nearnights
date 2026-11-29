@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 from unittest.mock import patch
+import gc
 import tkinter as tk
 
 from studio.local_ai.config import load_runtime_config
@@ -50,6 +51,8 @@ class SetupTests(TestCase):
 
     def test_first_use_save_and_reload_widget(self):
         root = tk.Tk()
+        # LIFO cleanup: destroy first, then collect on the Tk owner thread.
+        self.addCleanup(gc.collect)
         self.addCleanup(root.destroy)
         root.withdraw()
         wizard = SetupWizard(root, config_path=self.path)
@@ -65,6 +68,8 @@ class SetupTests(TestCase):
     def test_invalid_saved_config_never_overwritten_on_open(self):
         self.path.write_text('broken', encoding='utf-8')
         root = tk.Tk()
+        # LIFO cleanup: destroy first, then collect on the Tk owner thread.
+        self.addCleanup(gc.collect)
         self.addCleanup(root.destroy)
         root.withdraw()
         wizard = SetupWizard(root, config_path=self.path)

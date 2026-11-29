@@ -130,9 +130,11 @@ class LocalAIPanel(ttk.Frame):
         self.show_jobs([])
         self.launch = Future()
         future = self.launch
+        # The background target must not retain the Tk panel itself.
+        factory = self.factory
         def start():
             try:
-                future.set_result(self.factory())
+                future.set_result(factory())
             except Exception as exc:
                 future.set_exception(exc)
         try:

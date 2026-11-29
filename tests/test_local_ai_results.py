@@ -5,6 +5,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+import gc
 import tkinter as tk
 import unittest
 from unittest.mock import patch
@@ -96,6 +97,8 @@ class ResultTests(unittest.TestCase):
 
     def test_preview_window_uses_in_memory_image(self):
         root = tk.Tk()
+        # LIFO cleanup: destroy first, then collect on the Tk owner thread.
+        self.addCleanup(gc.collect)
         self.addCleanup(root.destroy)
         root.withdraw()
         result = preview_result(self.store, self.outputs, 'job')

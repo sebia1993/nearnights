@@ -2,8 +2,10 @@
 from concurrent.futures import Future
 from queue import Queue
 from types import SimpleNamespace
+import gc
 import tkinter as tk
 import unittest
+import weakref
 from unittest.mock import patch
 
 from studio.local_ai.panel import LocalAIPanel
@@ -29,16 +31,29 @@ class SessionFixture:
 
 class PanelTests(unittest.TestCase):
     def setUp(self):
+        # Collect prior Tk cycles on the Tk owner thread before starting workers.
+        gc.collect()
         self.root = tk.Tk()
-        self.addCleanup(self.root.destroy)
+        self.addCleanup(self._dispose_tk)
         self.root.withdraw()
         self.session = SessionFixture()
-        self.panel = LocalAIPanel(self.root, factory=lambda: self.session, auto_poll=False)
+        session = self.session
+        self.panel = LocalAIPanel(self.root, factory=lambda: session, auto_poll=False)
         self.panel.session = self.session
         self.panel.poll_once()
         self.session.pending['models'].set_result(['base.safetensors'])
         self.session.pending['jobs'].set_result([])
         self.panel.poll_once()
+
+    def _dispose_tk(self):
+        try:
+            self.root.destroy()
+        finally:
+            # Destroying Tcl widgets does not break all Python reference cycles.
+            # Dispose them on this thread, not in a later worker's GC.
+            self.panel = None
+            self.root = None
+            gc.collect()
 
     def test_first_use_never_connects_implicitly(self):
         panel = LocalAIPanel(self.root, factory=lambda: self.fail('Implicit launch'), auto_poll=False)
@@ -51,11 +66,12 @@ class PanelTests(unittest.TestCase):
         from threading import Event, get_ident
         entered, release = Event(), Event()
         worker_ids = []
+        session = self.session
         def factory():
             worker_ids.append(get_ident())
             entered.set()
             release.wait(2)
-            return self.session
+            return session
         panel = LocalAIPanel(self.root, factory=factory, auto_poll=False)
         panel.connect()
         try:
@@ -69,6 +85,15 @@ class PanelTests(unittest.TestCase):
         panel.launch.result(timeout=2)
         panel.poll_once()
         self.assertIs(panel.session, self.session)
+
+    def test_connect_target_does_not_capture_tk_panel(self):
+        from inspect import getclosurevars
+        self.session.state = 'failed'
+        with patch('studio.local_ai.panel.Thread') as thread:
+            self.panel.connect()
+            target = thread.call_args.kwargs['target']
+            self.assertFalse(any(value is self.panel for value in getclosurevars(target).nonlocals.values()))
+        self.panel.launch = None
 
     def test_reconnect_discards_old_pending_commands(self):
         self.session.state = 'failed'
@@ -178,6 +203,25 @@ class PanelTests(unittest.TestCase):
         self.panel.poll_once()
         self.assertIn('실패', self.panel.status.get())
         self.assertEqual(sum(a == 'export' for a, _ in self.session.calls), 1)
+
+
+class PanelLifecycleTests(unittest.TestCase):
+    def test_fixture_releases_tk_objects_without_later_automatic_gc(self):
+        enabled = gc.isenabled()
+        gc.disable()
+        fixture = PanelTests('test_first_use_never_connects_implicitly')
+        try:
+            fixture.setUp()
+            refs = (weakref.ref(fixture.panel), weakref.ref(fixture.root),
+                    weakref.ref(fixture.panel.status))
+            fixture.doCleanups()
+            del fixture
+            for ref in refs:
+                self.assertIsNone(ref())
+        finally:
+            gc.collect()
+            if enabled:
+                gc.enable()
 
 
 if __name__ == '__main__':
