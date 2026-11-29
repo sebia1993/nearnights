@@ -7,3 +7,7 @@
 - Task 1 RED: add tests/test_local_ai_runtime.py and .github/workflows/local-ai-checks.yml before production implementation. Await exact test-only candidate CI; expected missing studio.local_ai import. Existing B regression included. Need verify failure cause before GREEN.
 - Implementation 0/100; verification 0/100 (+0 pp each). Tasks: runtime 15, API/workflow 20, queue 20, output 15, GUI 15, verification/package 15. New tests are not implementation. No C release/EXE/email.
 - Next: inspect RED result, implement config/runtime and tests, run GREEN/full regression, official CPU probe and physical Win11 RTX separately. Pin runtime only after actual evidence.
+
+## Task 1 — exact RED run and continuation
+- Test-only candidate: `d7806fd1e504310996b3cf1b268277f36d9fce87`. [Windows CI run 46220295096](https://github.com/sebia1993/nearnights/actions/runs/46220295096) observed queued; expected import failure, not yet observed. Do not implement before checking the expected RED; do not trigger duplicate runs.
+- Hourly C-specific continuation task registered successfully. It does not alter A/B automations. Continue by inspecting the exact test run; if expected failure, implement Task 1 and verify. Physical runtime/GPU and C-specific mail approval remain pending. No C release or mail.

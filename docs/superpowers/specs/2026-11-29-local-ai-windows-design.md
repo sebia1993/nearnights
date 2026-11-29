@@ -1,7 +1,7 @@
-# NearNights C안 — Windows 11 로컬 AI 이미지 생성 설계서 (승인 검토용)
+# NearNights C안 — Windows 11 로컬 AI 이미지 생성 설계서 (승인 완료)
 
 작업 ID NN-C-003. 2026-11-29 KST.
-사용자 선택: C안(로컬 이미지 생성), 별도 브랜치, Windows 11 PC 전용. 제품 구현 전 설계 승인 대기.
+사용자 선택: C안(로컬 이미지 생성), 별도 브랜치, Windows 11 PC 전용. 2026-11-29 KST 설계 및 개발계획 승인, 구현 착수.
 저장소 sebia1993/nearnights, 브랜치 feature/local-ai-generation, 기준 SHA 239f9d9a717ddf816271b3a10c48168a8deb0ba8.
 B 기준 CI https://github.com/sebia1993/nearnights/actions/runs/46166317577 성공. A 브랜치 feature/blender-prompt-generation의 개발 중인 코드는 포함하지 않는다. 향후 통합은 별도 승인. main, 원본 저장소, 기존 A/B 브랜치, v0.1.0 릴리즈 및 기존 자동화 변경 금지.
 
@@ -41,5 +41,5 @@ C안 선택: ComfyUI 로컬 이미지 생성. 기존 설치 연결과 독립 런
 - https://huggingface.co/black-forest-labs/FLUX.1-schnell
 - 공통 개발 지침은 기존 Google Docs 원문을 수정하지 않고 개발 시 읽어 적용한다.
 
-## 사용자 승인 필요
-C 방향 및 Win11/독립 브랜치 요청은 확정. 나머지 모델/하드웨어 우선순위, Portable 외부 설치, 세부 파라미터, 초기 후보 버전, 테스트 게이트는 설계 제안. 제품 코드 구현 및 자동화 생성은 이 문서 승인 이후.
+## 승인 기록
+2026-11-29 KST 사용자 설계·개발계획 승인 및 개발 진행 요청 확인. C 전용 구현과 검증을 시작하며, 명세의 별도 배포·메일 조건을 유지한다.

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.12, Tkinter, SQLite, HTTP/WS client (pin tested version), Pillow (pin tested version), PyInstaller, official ComfyUI Windows Portable/Manual, SDXL safetensors.
 
-**Spec:** [Windows 11 local AI design](../specs/2026-11-29-local-ai-windows-design.md). DRAFT, no implementation before user approves. User requested separate branch; only planning documents committed.
+**Spec:** [Windows 11 local AI design](../specs/2026-11-29-local-ai-windows-design.md). Approved by user 2026-11-29 KST; implementation authorized on separate C branch.
 
 ## Global constraints
 - Branch `feature/local-ai-generation` only, base 239f9d9a717ddf816271b3a10c48168a8deb0ba8. No edits to A/B/main/upstream or existing Release. First milestone proposed `v0.3.0-local-ai.1`, separate prerelease until integration/approval.
@@ -80,4 +80,4 @@ Files: create `tests/integration/test_local_ai_actual.py`, `scripts/build-local-
 - For each extension, new spec/plan/tests/version. No arbitrary custom node auto-install.
 
 ## Verification and progress
-Task weights 15+20+20+15+15+15=100. At baseline implementation 0%, verification 0% for C (B CI not C evidence). Count a task only when its source criterion met, verified only when exact candidate's required evidence is available. In Task 6 distinguish real Windows 11 RTX validation, hosted CI, user visual acceptance and release status. No C code/test/build done yet.
+Task weights 15+20+20+15+15+15=100. At baseline implementation 0%, verification 0% for C (B CI not C evidence). Count a task only when its source criterion met, verified only when exact candidate's required evidence is available. In Task 6 distinguish real Windows 11 RTX validation, hosted CI, user visual acceptance and release status. Initial baseline was 0%; current evidence is recorded in docs/PROGRESS_LOCAL_AI.md.
