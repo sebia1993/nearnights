@@ -59,3 +59,12 @@ jobs:
       - name: Actual Blender generator smoke
         run: |
           "$PWD/blender-5.0.1-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python blender_tests/scene_smoke.py -- generators
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install host image dependency for real queue smoke
+        run: |
+          python -m pip install --only-binary=:all: -r requirements.txt
+      - name: Actual external Blender queue and full-size smoke
+        run: |
+          python blender_tests/queue_smoke.py "$PWD/blender-5.0.1-linux-x64/blender"
