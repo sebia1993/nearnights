@@ -12,16 +12,19 @@ Do not release until all mandatory gates pass on the exact intended candidate SH
 
 ## Mandatory gates for final source and packaged candidate
 
-| Gate | Test/command | Status for new CLI candidate |
+| Gate | Test/command | Status for source `1efda266` (future release SHA must rerun) |
 |---|---|---|
-| Compile / cross-platform units | python -m compileall -q studio tests; python -m unittest discover -s tests -v; Windows/macOS/Linux | pending |
-| Bilingual, strict schema, unsafe prompts, deterministic variants, retry and legacy unit regression | existing tests/test_prompt*.py and tests/test_studio.py | pending |
-| Actual Tk GUI | python -m studio --smoke-gui (Windows/Linux) | pending |
-| Actual common scene, templates and original V3 blob | existing Blender component/generator and blob guards | pending |
-| Actual external queue, 3 templates, 6000x4000, PNG/JPEG, blend reopen, thumbnail, both modes cancellation/retry | python blender_tests/queue_smoke.py <blender> (Windows/Linux) | pending |
-| Actual source CLI | python blender_tests/prompt_cli_smoke.py <blender> (Windows/Linux); internally --smoke-prompt with fixed fixture paths | pending |
+| Compile / cross-platform units | python -m compileall -q studio tests; python -m unittest discover -s tests -v; Windows/macOS/Linux | passed — CI 46225986625 |
+| Bilingual, strict schema, unsafe prompts, deterministic variants, retry and legacy unit regression | existing tests/test_prompt*.py and tests/test_studio.py | passed — CI 46225986625 |
+| Actual Tk GUI | python -m studio --smoke-gui (Windows/Linux) | passed — CI 46225986625 |
+| Actual common scene, templates and original V3 blob | existing Blender component/generator and blob guards | passed — CI 46225986625 |
+| Actual external queue, 3 templates, 6000x4000, PNG/JPEG, blend reopen, thumbnail, both modes cancellation/retry | python blender_tests/queue_smoke.py <blender> (Windows/Linux) | passed — CI 46225986625 |
+| Actual source CLI | python blender_tests/prompt_cli_smoke.py <blender> (Windows/Linux); internally --smoke-prompt with fixed fixture paths | passed — CI 46225986625 |
 | Windows x64 single EXE | version, freeze resources, startup/GUI, manual and actual prompt CLI smoke using EXE with separately installed Blender | not started |
 | Release asset verification | exact candidate SHA, filename, size, SHA-256, direct download and byte/hash comparison | not started |
 | Notification | both approved recipients separately, deduplicate after actual download verification | not started |
 
 Physical GPU, user device and subjective image quality: separate user validation pending. No external AI service or arbitrary prompt code execution. No v0.2.0 release or mail yet.
+
+## Task 6 GREEN
+- Exact SHA `1efda266de8d65e7114b3386928d76d4bda76b0b` [CI 46225986625](https://github.com/sebia1993/nearnights/actions/runs/46225986625) 5/5; 33/33 full unit tests each OS, GUI Windows/Linux passed, Windows/Linux actual queue 4/4 and CLI 3/3 each. Source-level proof only; packaging and release gates remain pending. Task 7 RED version tests and candidate asset assertion script added; not executed yet.
