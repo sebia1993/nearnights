@@ -35,7 +35,7 @@ jobs:
       - name: Build Windows x64 single EXE
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name NearNightsStudio --version-file packaging/windows-version-0.2.0.txt --add-data "frozen-resources/studio:studio" --add-data "blender/ai-chip/blender_blue_neon_ai_chip_v3.py:blender/ai-chip" studio/__main__.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name NearNightsStudio --version-file packaging/windows-version-0.2.0.txt --add-data "frozen-resources/studio:blender_runtime/studio" --add-data "blender/ai-chip/blender_blue_neon_ai_chip_v3.py:blender_runtime/blender/ai-chip" studio/__main__.py
           if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
           $v = (Get-Item dist/NearNightsStudio.exe).VersionInfo
           if ($v.FileVersion -ne '0.2.0.0' -or $v.ProductVersion -ne '0.2.0.0') { throw 'EXE version mismatch' }

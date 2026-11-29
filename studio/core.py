@@ -14,7 +14,10 @@ import threading
 import time
 import uuid
 
-ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
+# Keep external Blender's import root free of PyInstaller native extensions.
+# Blender uses its own Python ABI, not the frozen desktop Python runtime.
+ROOT = (Path(sys._MEIPASS) / "blender_runtime" if getattr(sys, "frozen", False)
+        else Path(__file__).resolve().parents[1])
 SCRIPT = ROOT / "blender" / "ai-chip" / "blender_blue_neon_ai_chip_v3.py"
 RUNNER = ROOT / "studio" / "blender_runner.py"
 PALETTES = ("cyan", "violet", "amber")
