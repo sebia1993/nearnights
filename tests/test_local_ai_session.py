@@ -191,6 +191,32 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(fixture.rows, [])
         self.assertNotIn('enqueue', [name for name, _ in fixture.calls])
 
+    def test_model_hash_refuses_shared_and_unfinished_sessions(self):
+        fixture = Fixture(self.db)
+        session = self.make_session(fixture)
+        fixture.runtime.config = SimpleNamespace(managed=False)
+        with self.assertRaisesRegex(ValueError, 'managed mode'):
+            session._execute('verify_model', ('base.safetensors',))
+        fixture.runtime.config.managed = True
+        fixture.rows.append({'id': 'uncertain', 'status': 'unknown'})
+        with self.assertRaisesRegex(RuntimeError, 'unfinished jobs'):
+            session._execute('verify_model', ('base.safetensors',))
+
+    def test_selected_model_hash_uses_fresh_inventory(self):
+        from unittest.mock import patch
+        from studio.local_ai.provenance import SDXL_BASE_REFERENCE as ref
+        fixture = Fixture(self.db)
+        session = self.make_session(fixture)
+        fixture.runtime.config = SimpleNamespace(managed=True)
+        row = SimpleNamespace(model_id='base.safetensors', status='local_candidate')
+        proof = SimpleNamespace(model_id=row.model_id, status='local_file_matched',
+                                sha256=ref.sha256, size_bytes=ref.size_bytes)
+        with patch('studio.local_ai.models.inventory', return_value=[row]) as inv, \
+                patch('studio.local_ai.provenance.verify_official_sdxl', return_value=proof) as verify:
+            self.assertIs(session._execute('verify_model', (row.model_id,)), proof)
+        inv.assert_called_once_with(fixture.controller.client, fixture.runtime.config)
+        verify.assert_called_once_with(row)
+
     def test_unknown_job_blocks_close(self):
         fixture = Fixture(self.db)
         fixture.rows.append({'id': 'uncertain', 'status': 'unknown'})

@@ -58,6 +58,7 @@ class LocalAIPanel(ttk.Frame):
         self.summary = tk.StringVar(self, '완료 0/0')
         self.batch_summary = tk.StringVar(self, '작업 선택 시 배치별 진행률 표시')
         self.confirm_model = tk.BooleanVar(self, False)
+        self.model_check = tk.StringVar(self, '공식 SDXL Base 1.0 파일 검사 미실시')
         self.vars = {k: tk.StringVar(self, v) for k, v in dict(model_id='', width='1024', height='1024', steps='20', cfg='7', seed='0', count='1').items()}
         self._build()
         self._buttons()
@@ -89,13 +90,16 @@ class LocalAIPanel(ttk.Frame):
         ttk.Label(options, text='SDXL 모델 (파일/호환성 미검증)').grid(row=0, column=0, sticky='w')
         self.model_box = ttk.Combobox(options, textvariable=self.vars['model_id'], state='readonly')
         self.model_box.grid(row=0, column=1, columnspan=5, sticky='ew')
-        self.model_box.bind('<<ComboboxSelected>>', lambda _: self.confirm_model.set(False))
+        self.model_box.bind('<<ComboboxSelected>>', self._model_selected)
         for col, (key, label) in enumerate((('width', '너비'), ('height', '높이'), ('steps', 'Steps'), ('cfg', 'CFG'), ('seed', 'Seed'), ('count', '수량'))):
             options.columnconfigure(col, weight=1)
             ttk.Label(options, text=label).grid(row=1, column=col, sticky='w')
             ttk.Entry(options, textvariable=self.vars[key], width=8).grid(row=2, column=col, sticky='ew', padx=(0, 4))
         self.generation_options = GenerationOptions(options, self.vars, self.status)
         self.generation_options.grid(row=3, column=0, columnspan=6, sticky='w', pady=4)
+        self.verify_button = ttk.Button(options, text='공식 SDXL 파일 검사', command=self.verify_model)
+        self.verify_button.grid(row=4, column=0, columnspan=2, sticky='w')
+        ttk.Label(options, textvariable=self.model_check, wraplength=580).grid(row=4, column=2, columnspan=4, sticky='w')
         ttk.Checkbutton(self, text='선택 모델의 SDXL 호환성 및 사용권을 직접 확인했습니다.', variable=self.confirm_model).grid(row=4, column=0, sticky='w')
         actions = ttk.Frame(self)
         actions.grid(row=5, column=0, sticky='ew', pady=4)
@@ -124,6 +128,22 @@ class LocalAIPanel(ttk.Frame):
         self.preview_button.pack(side='right', padx=4)
         ttk.Label(self, textvariable=self.batch_summary, wraplength=720).grid(row=8, column=0, sticky='w', pady=4)
 
+    def _model_selected(self, _event=None):
+        self.confirm_model.set(False)
+        self.model_check.set('공식 SDXL Base 1.0 파일 검사 미실시')
+        self._buttons()
+
+    def verify_model(self):
+        model_id = self.vars['model_id'].get()
+        if model_id not in self.models or 'verify_model' in self.pending:
+            return
+        if any(row['status'] not in ('completed', 'failed', 'cancelled') for row in self.jobs.values()) or 'enqueue' in self.pending or 'retry' in self.pending:
+            self.model_check.set('미완료 작업이 없는 상태에서 검사하세요.')
+            return
+        self.send('verify_model', model_id)
+        if 'verify_model' in self.pending:
+            self.model_check.set('파일 읽기/해시 검사 중 · 다운로드 없음 · 완료까지 대기')
+
     def connect(self):
         if self.exit_locked or self.launch is not None or (self.session is not None and not self.session.join()):
             return
@@ -134,6 +154,7 @@ class LocalAIPanel(ttk.Frame):
         self.model_box.configure(values=[])
         self.vars['model_id'].set('')
         self.confirm_model.set(False)
+        self.model_check.set('공식 SDXL Base 1.0 파일 검사 미실시')
         self.show_jobs([])
         self.launch = Future()
         future = self.launch
@@ -154,7 +175,7 @@ class LocalAIPanel(ttk.Frame):
         self._buttons()
 
     def send(self, action, *args):
-        if not self.session or self.session.state != 'ready' or action in self.pending or 'close' in self.pending:
+        if not self.session or self.session.state != 'ready' or action in self.pending or 'close' in self.pending or 'verify_model' in self.pending:
             return
         try:
             self.pending[action] = self.session.submit(action, *args)
@@ -163,7 +184,7 @@ class LocalAIPanel(ttk.Frame):
         self._buttons()
 
     def generate(self):
-        if 'enqueue' in self.pending or not self.session or self.session.state != 'ready' or 'close' in self.pending:
+        if 'verify_model' in self.pending or 'enqueue' in self.pending or not self.session or self.session.state != 'ready' or 'close' in self.pending:
             return
         fields = {k: v.get() for k, v in self.vars.items()}
         if fields['model_id'] not in self.models or not self.confirm_model.get():
@@ -215,6 +236,9 @@ class LocalAIPanel(ttk.Frame):
             self.send('export', row['id'], dest)
 
     def disconnect(self):
+        if 'verify_model' in self.pending:
+            self.status.set('모델 파일 검사 완료 후 연결을 종료하세요.')
+            return
         self.send('close')
 
     def can_exit(self):
@@ -227,10 +251,11 @@ class LocalAIPanel(ttk.Frame):
         return False
 
     def _buttons(self):
-        ready = self.session is not None and self.session.state == 'ready' and 'close' not in self.pending and not self.exit_locked
+        ready = self.session is not None and self.session.state == 'ready' and 'close' not in self.pending and 'verify_model' not in self.pending and not self.exit_locked
         connectable = self.launch is None and (self.session is None or self.session.join()) and not self.exit_locked
         row = self.selected()
         completed = ready and row and row['status'] == 'completed'
+        self.verify_button.configure(state='normal' if ready and self.vars['model_id'].get() in self.models and not any(r['status'] not in ('completed', 'failed', 'cancelled') for r in self.jobs.values()) and 'enqueue' not in self.pending and 'retry' not in self.pending else 'disabled')
         self.preview_button.configure(state='normal' if completed and 'preview' not in self.pending else 'disabled')
         self.export_button.configure(state='normal' if completed and 'export' not in self.pending else 'disabled')
         for button, enabled in ((self.connect_button, connectable), (self.close_button, ready), (self.models_button, ready and 'models' not in self.pending), (self.generate_button, ready and bool(self.models) and 'enqueue' not in self.pending), (self.cancel_button, ready and row and row['status'] in ('queued', 'unknown', 'submitted', 'running') and not row['cancel_requested'] and 'cancel' not in self.pending), (self.retry_button, ready and row and row['status'] in ('failed', 'cancelled') and 'retry' not in self.pending)):
@@ -271,6 +296,9 @@ class LocalAIPanel(ttk.Frame):
             try:
                 result = future.result()
             except Exception:
+                if action == 'verify_model':
+                    self.model_check.set('검사 실패 · 관리형 모드, 모델 경로, 파일 크기/해시 확인')
+                    continue
                 if action in ('preview', 'export'):
                     self.status.set('이미지 확인/내보내기 실패 · 파일, 경로 및 기존 파일 충돌 확인')
                     continue
@@ -280,9 +308,20 @@ class LocalAIPanel(ttk.Frame):
                 self.models = list(result)
                 self.model_box.configure(values=self.models)
                 self.confirm_model.set(False)
+                self.model_check.set('공식 SDXL Base 1.0 파일 검사 미실시')
                 if self.vars['model_id'].get() not in self.models:
                     self.vars['model_id'].set('')
                 self.status.set('모델 목록 조회 완료 · 실제 호환성 및 로딩 미검증' if self.models else '모델 없음 · SDXL 설치 경로를 확인하세요.')
+            elif action == 'verify_model':
+                from .provenance import match_official_sdxl
+                try:
+                    ref = match_official_sdxl(result)
+                    if result.model_id != self.vars['model_id'].get():
+                        raise ValueError('Selection changed')
+                except (ValueError, AttributeError):
+                    self.model_check.set('선택 변경 또는 검증 결과 불일치 · 다시 검사하세요.')
+                else:
+                    self.model_check.set(f'검사 시점 공식 파일 일치 · {ref.license_id} · 엔진 로딩/사용권 확인 별도')
             elif action == 'jobs':
                 self.show_jobs(result)
             elif action == 'preview':

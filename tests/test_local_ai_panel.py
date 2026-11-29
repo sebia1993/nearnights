@@ -111,6 +111,36 @@ class PanelTests(unittest.TestCase):
             build.assert_not_called()
         self.assertFalse(any(a == 'enqueue' for a, _ in self.session.calls))
 
+    def test_explicit_model_hash_does_not_approve_license_or_block_tk(self):
+        from studio.local_ai.provenance import SDXL_BASE_REFERENCE as ref
+        self.panel.vars['model_id'].set('base.safetensors')
+        self.panel.verify_model()
+        self.assertIn(('verify_model', ('base.safetensors',)), self.session.calls)
+        self.panel.verify_model()
+        self.panel.generate()
+        self.panel.disconnect()
+        self.assertEqual(sum(a == 'verify_model' for a, _ in self.session.calls), 1)
+        self.assertFalse(any(a in ('enqueue', 'close') for a, _ in self.session.calls))
+        self.assertEqual(str(self.panel.generate_button['state']), 'disabled')
+        self.session.pending['verify_model'].set_result(SimpleNamespace(
+            model_id='base.safetensors', status='local_file_matched',
+            sha256=ref.sha256, size_bytes=ref.size_bytes))
+        self.panel.poll_once()
+        self.assertIn('공식 파일 일치', self.panel.model_check.get())
+        self.assertFalse(self.panel.confirm_model.get())
+
+    def test_model_hash_result_for_changed_selection_is_not_displayed_as_match(self):
+        from studio.local_ai.provenance import SDXL_BASE_REFERENCE as ref
+        self.panel.vars['model_id'].set('base.safetensors')
+        self.panel.verify_model()
+        self.panel.vars['model_id'].set('other.safetensors')
+        self.panel._model_selected()
+        self.session.pending['verify_model'].set_result(SimpleNamespace(
+            model_id='base.safetensors', status='local_file_matched',
+            sha256=ref.sha256, size_bytes=ref.size_bytes))
+        self.panel.poll_once()
+        self.assertNotIn('공식 파일 일치', self.panel.model_check.get())
+
     def test_generation_preserves_prompts_and_submits_once_until_future_done(self):
         self.panel.original.insert('1.0', ' 원문\n')
         self.panel.effective.insert('1.0', 'edited English')

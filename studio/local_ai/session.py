@@ -14,7 +14,7 @@ class LocalAISession:
     keep the session alive until close has completed; there is no forced stop.
     """
 
-    _ARITY = {'models': 0, 'jobs': 0, 'enqueue': 1, 'cancel': 1, 'retry': 1, 'preview': 1, 'export': 2, 'close': 0}
+    _ARITY = {'models': 0, 'verify_model': 1, 'jobs': 0, 'enqueue': 1, 'cancel': 1, 'retry': 1, 'preview': 1, 'export': 2, 'close': 0}
     _TERMINAL = frozenset(('completed', 'failed', 'cancelled'))
 
     def __init__(self, worker, runtime):
@@ -144,6 +144,19 @@ class LocalAISession:
         controller = self._controller
         if action == 'models':
             return controller.client.available_models()
+        if action == 'verify_model':
+            config = getattr(self._runtime, 'config', None)
+            if config is None or not config.managed:
+                raise ValueError('Use managed mode for local checkpoint verification')
+            if any(row['status'] not in self._TERMINAL for row in controller.store.list_jobs()):
+                raise RuntimeError('Finish or safely cancel unfinished jobs before hashing a checkpoint')
+            from .models import inventory
+            from .provenance import verify_official_sdxl
+            from .preflight import verify_selection
+            proof = verify_selection(args[0], inventory(controller.client, config), verify_official_sdxl)
+            if self._binding is not None:
+                self._binding.check()
+            return proof
         if action == 'jobs':
             return controller.store.list_jobs()
         if action == 'enqueue':
