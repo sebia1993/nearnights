@@ -7,6 +7,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 from .core import Batch, Settings, find_blender, PALETTES, DEVICES
+from .prompt.panel import PromptPanel, select_retry_jobs
 
 
 def open_path(path):
@@ -19,7 +20,7 @@ def open_path(path):
 class Studio(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("NearNights | Stock Image Studio 0.1")
+        self.title("NearNights | Stock Image Studio 0.2")
         self.geometry("1000x720")
         self.minsize(800, 600)
         self.batch = None
@@ -57,8 +58,13 @@ class Studio(tk.Tk):
             ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=4)
             ttk.Entry(frame, textvariable=self.vars[key]).grid(row=row, column=1, sticky="ew", padx=8)
             ttk.Button(frame, text="찾아보기", command=lambda k=key: self.browse(k)).grid(row=row, column=2)
-        form = ttk.LabelFrame(frame, text="AI Chip V3 · 디자인 및 렌더 설정", padding=10)
-        form.grid(row=3, column=0, columnspan=3, sticky="ew", pady=10)
+        self.modes = ttk.Notebook(frame)
+        self.modes.grid(row=3, column=0, columnspan=3, sticky="ew", pady=6)
+        form = ttk.Frame(self.modes, padding=10)
+        self.modes.add(form, text="수동 모드 · AI Chip V3")
+        self.prompt_panel = PromptPanel(self.modes, self.start_prompt, self.refresh_start, self.vars["device"])
+        self.modes.add(self.prompt_panel, text="프롬프트 모드")
+        self.modes.bind("<<NotebookTabChanged>>", lambda _event: self.refresh_start())
         fields = [("palette","색상", PALETTES), ("device","렌더 장치", DEVICES),
                   ("percent","해상도 %", ("25","50","100")), ("samples","Samples", None),
                   ("seed","Seed",None), ("count","생성 수량",None)]
@@ -83,10 +89,10 @@ class Studio(tk.Tk):
         pane = ttk.Panedwindow(frame, orient="horizontal")
         pane.grid(row=5, column=0, columnspan=3, sticky="nsew")
         left = ttk.Frame(pane)
-        right = ttk.LabelFrame(pane, text="미리보기 (25% 결과)", padding=6)
+        right = ttk.LabelFrame(pane, text="미리보기 (썸네일)", padding=6)
         pane.add(left, weight=3)
         pane.add(right, weight=2)
-        self.tree = ttk.Treeview(left, columns=("index","status","seed","file"), show="headings")
+        self.tree = ttk.Treeview(left, columns=("index","status","seed","file"), show="headings", selectmode="extended")
         for key, label, width in (("index","번호",45),("status","상태",95),("seed","Seed",80),("file","파일명",220)):
             self.tree.heading(key, text=label)
             self.tree.column(key, width=width, stretch=key=="file")
@@ -112,8 +118,29 @@ class Studio(tk.Tk):
         if path:
             self.vars[key].set(path)
 
+    def refresh_start(self):
+        if not hasattr(self, "start_btn"):
+            return
+        prompt_mode = self.modes.index(self.modes.select()) == 1
+        ready = self.batch is None and (not prompt_mode or self.prompt_panel.controller.can_generate)
+        self.start_btn.configure(state="normal" if ready else "disabled")
+
+    def start_prompt(self):
+        if self.batch is not None:
+            return
+        try:
+            settings = self.prompt_panel.controller.build_settings(
+                self.vars["blender"].get(), self.vars["output"].get(), self.vars["device"].get())
+        except (ValueError, OSError) as exc:
+            messagebox.showerror("설정 확인", str(exc))
+            return
+        self.begin_batch(settings)
+
     def start(self):
         if self.batch is not None:
+            return
+        if self.modes.index(self.modes.select()) == 1:
+            self.prompt_panel.generate()
             return
         try:
             values = {key: var.get() for key, var in self.vars.items()}
@@ -129,7 +156,7 @@ class Studio(tk.Tk):
     def retry_failed(self):
         if self.batch or self.last_settings is None:
             return
-        retry = [dict(job) for job in self.jobs.values() if job["status"] in ("failed", "cancelled")]
+        retry = [dict(job) for job in select_retry_jobs(self.jobs, self.tree.selection())]
         if not retry:
             return
         self.begin_batch(self.last_settings, retry)
@@ -146,6 +173,7 @@ class Studio(tk.Tk):
         self.preview_label.configure(image="", text="렌더링 후 이미지를 선택하세요.")
         self.progress.configure(maximum=settings.count if retry is None else len(retry), value=0)
         self.batch = Batch(settings, retry)
+        self.prompt_panel.set_busy(True)
         self.start_btn.configure(state="disabled")
         self.cancel_btn.configure(state="normal")
         self.status.configure(text="렌더링 준비 중…")
@@ -193,7 +221,8 @@ class Studio(tk.Tk):
                         jobs = value["jobs"]
                         self.status.configure(text=f"종료 · 성공 {sum(j['status']=='completed' for j in jobs)} / 실패 {sum(j['status']=='failed' for j in jobs)} / 취소 {sum(j['status']=='cancelled' for j in jobs)}")
                         self.batch = None
-                        self.start_btn.configure(state="normal")
+                        self.prompt_panel.set_busy(False)
+                        self.refresh_start()
                         self.cancel_btn.configure(state="disabled")
                         self.retry_btn.configure(state="normal" if any(j["status"] in ("failed", "cancelled") for j in jobs) else "disabled")
                         if self.closing:
@@ -231,16 +260,11 @@ class Studio(tk.Tk):
     def preview(self, _event=None):
         job = self.selected_job()
         self.photo = None
-        self.preview_label.configure(image="", text="완료된 25% 렌더 결과를 선택하세요.")
+        self.preview_label.configure(image="", text="완료된 렌더 결과를 선택하세요.")
         if not job or job["status"] != "completed":
             return
-        if job["percent"] != 25:
-            self.preview_label.configure(text="고해상도 결과는 '선택 이미지 열기'로 확인하세요.")
-            return
         try:
-            photo = tk.PhotoImage(file=job["image"])
-            factor = max(1, (photo.width()+319)//320)
-            self.photo = photo.subsample(factor, factor)
+            self.photo = tk.PhotoImage(file=job["thumbnail"])
             self.preview_label.configure(image=self.photo, text="")
         except tk.TclError:
             self.preview_label.configure(text="미리보기 불가 · 이미지 파일을 직접 열어주세요.")

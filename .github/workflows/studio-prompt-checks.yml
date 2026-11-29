@@ -36,6 +36,12 @@ jobs:
       - name: Full regression suite
         if: always()
         run: python -m unittest discover -s tests -v
+      - name: Actual Windows Tk prompt and manual GUI smoke
+        if: matrix.os == 'windows-latest'
+        run: python -m studio --smoke-gui
+      - name: Actual Linux Tk prompt and manual GUI smoke
+        if: matrix.os == 'ubuntu-latest'
+        run: xvfb-run -a python -m studio --smoke-gui
 
   blender-components:
     runs-on: ubuntu-latest

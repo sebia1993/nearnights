@@ -37,6 +37,26 @@ def main():
     from studio.gui import Studio
     app = Studio()
     if args.smoke_gui:
+        # Exercise the real Tk widgets; no external render in this GUI-only gate.
+        app.update_idletasks()
+        app.modes.select(1)
+        app.update()
+        assert str(app.start_btn.cget("state")) == "disabled"
+        panel = app.prompt_panel
+        panel.prompt_input.insert("1.0", "AI chip, blue neon, 4 images")
+        panel.analyze()
+        assert panel.controller.result.ready and not panel.controller.can_generate
+        panel.confirm()
+        assert panel.controller.can_generate
+        assert str(app.start_btn.cget("state")) == "normal"
+        panel.prompt_input.delete("1.0", "end")
+        panel.prompt_input.insert("1.0", "AI chip and cat")
+        panel.analyze()
+        assert not panel.controller.can_generate
+        assert str(app.start_btn.cget("state")) == "disabled"
+        app.modes.select(0)
+        app.update()
+        assert str(app.start_btn.cget("state")) == "normal"
         app.after(400, app.destroy)
     app.mainloop()
 
