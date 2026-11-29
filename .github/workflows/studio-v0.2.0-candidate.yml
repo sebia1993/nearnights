@@ -1,0 +1,91 @@
+name: NearNights v0.2.0 Windows candidate
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'sebia1993/nearnights' && github.ref == 'refs/heads/feature/blender-prompt-generation'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Install pinned packaging dependencies
+        run: |
+          python -m pip install --only-binary=:all: -r requirements.txt pyinstaller==6.11.1
+          python -m studio --version
+      - name: Stage fixed external Blender resources
+        shell: pwsh
+        run: |
+          # Only tracked Python modules, not caches, tests, environment or user data.
+          git ls-files studio | Where-Object { $_ -like '*.py' } | ForEach-Object {
+            $target = Join-Path 'frozen-resources' $_
+            New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+            Copy-Item -LiteralPath $_ -Destination $target
+          }
+          if (-not (Test-Path 'frozen-resources/studio/blender_runner.py')) { throw 'Missing raw runner' }
+          if (-not (Test-Path 'frozen-resources/studio/generators/registry.py')) { throw 'Missing registry' }
+          if ((git hash-object blender/ai-chip/blender_blue_neon_ai_chip_v3.py) -ne '7bedab89006f30774769179b99d661dfd3952599') { throw 'Original V3 changed' }
+      - name: Build Windows x64 single EXE
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name NearNightsStudio --version-file packaging/windows-version-0.2.0.txt --add-data "frozen-resources/studio:studio" --add-data "blender/ai-chip/blender_blue_neon_ai_chip_v3.py:blender/ai-chip" studio/__main__.py
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
+          $v = (Get-Item dist/NearNightsStudio.exe).VersionInfo
+          if ($v.FileVersion -ne '0.2.0.0' -or $v.ProductVersion -ne '0.2.0.0') { throw 'EXE version mismatch' }
+      - name: Actual frozen GUI startup and mode smoke
+        shell: pwsh
+        run: |
+          python -c "import subprocess; subprocess.run(['dist/NearNightsStudio.exe','--smoke-gui'],check=True,timeout=120)"
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen GUI failed' }
+      - name: Fetch official Blender 5.0.1 and check digest
+        shell: pwsh
+        run: |
+          $base = 'https://download.blender.org/release/Blender5.0'
+          $file = 'blender-5.0.1-windows-x64.zip'
+          curl.exe --fail --retry 3 -L "$base/$file" -o $file
+          if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+          curl.exe --fail --retry 3 -L "$base/blender-5.0.1.sha256" -o blender.sha256
+          if ($LASTEXITCODE -ne 0) { throw 'Checksum download failed' }
+          $line = Get-Content blender.sha256 | Where-Object { $_ -match [regex]::Escape($file) }
+          if (-not $line) { throw 'Checksum missing' }
+          $expected = ($line -split '\s+')[0]
+          if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
+          Expand-Archive $file -DestinationPath blender-test
+      - name: Actual frozen manual CPU render
+        shell: pwsh
+        run: |
+          $blender = (Get-ChildItem blender-test -Recurse -Filter blender.exe | Select-Object -First 1).FullName
+          if (-not $blender) { throw 'Blender missing' }
+          $output = Join-Path $PWD 'smoke-windows'
+          python -c "import subprocess,sys; subprocess.run(['dist/NearNightsStudio.exe','--smoke-render','--blender',sys.argv[1],'--output',sys.argv[2]],check=True,timeout=1200)" "$blender" "$output"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$output/smoke-ok.txt")) { throw 'Frozen manual render failed' }
+      - name: Actual frozen prompt CPU renders and blend reopen
+        shell: pwsh
+        run: |
+          $blender = (Get-ChildItem blender-test -Recurse -Filter blender.exe | Select-Object -First 1).FullName
+          python blender_tests/prompt_cli_smoke.py "$blender" dist/NearNightsStudio.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen prompt smoke failed' }
+      - name: Candidate identity and asset validation
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Candidate checkout mismatch' }
+          (Get-FileHash dist/NearNightsStudio.exe -Algorithm SHA256).Hash.ToLower() + '  NearNightsStudio.exe' | Set-Content -Encoding utf8 dist/SHA256SUMS.txt
+          $env:GITHUB_SHA | Set-Content -Encoding utf8 dist/CANDIDATE_SHA.txt
+          python blender_tests/package_asset_smoke.py dist $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate asset verification failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NearNightsStudio-v0.2.0-windows-x64
+          path: |
+            dist/NearNightsStudio.exe
+            dist/SHA256SUMS.txt
+            dist/CANDIDATE_SHA.txt
+          if-no-files-found: error
+          retention-days: 14

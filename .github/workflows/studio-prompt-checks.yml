@@ -116,3 +116,10 @@ jobs:
           if (-not $blender) { throw 'Blender missing' }
           python blender_tests/prompt_cli_smoke.py "$blender"
           if ($LASTEXITCODE -ne 0) { throw 'Prompt CLI smoke failed' }
+
+  windows-candidate:
+    needs: [unit, blender-components, blender-windows]
+    if: github.repository == 'sebia1993/nearnights' && github.ref == 'refs/heads/feature/blender-prompt-generation'
+    uses: ./.github/workflows/studio-v0.2.0-candidate.yml
+    permissions:
+      contents: read

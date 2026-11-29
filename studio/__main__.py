@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+from studio import __version__
 from studio.core import Batch, Settings, png_dimensions
 
 
@@ -51,6 +52,7 @@ def smoke_prompt(blender, output):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--version", action="version", version=f"NearNights Stock Image Studio {__version__}")
     parser.add_argument("--smoke-gui", action="store_true")
     parser.add_argument("--smoke-render", action="store_true")
     parser.add_argument("--smoke-prompt", action="store_true")

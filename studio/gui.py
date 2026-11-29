@@ -6,6 +6,7 @@ import sys
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
+from . import __version__
 from .core import Batch, Settings, find_blender, PALETTES, DEVICES
 from .prompt.panel import PromptPanel, select_retry_jobs
 
@@ -20,7 +21,7 @@ def open_path(path):
 class Studio(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("NearNights | Stock Image Studio 0.2")
+        self.title(f"NearNights | Stock Image Studio {__version__}")
         self.geometry("1000x720")
         self.minsize(800, 600)
         self.batch = None

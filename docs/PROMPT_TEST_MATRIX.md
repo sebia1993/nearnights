@@ -28,3 +28,7 @@ Physical GPU, user device and subjective image quality: separate user validation
 
 ## Task 6 GREEN
 - Exact SHA `1efda266de8d65e7114b3386928d76d4bda76b0b` [CI 46225986625](https://github.com/sebia1993/nearnights/actions/runs/46225986625) 5/5; 33/33 full unit tests each OS, GUI Windows/Linux passed, Windows/Linux actual queue 4/4 and CLI 3/3 each. Source-level proof only; packaging and release gates remain pending. Task 7 RED version tests and candidate asset assertion script added; not executed yet.
+
+## Task 7 RED and candidate
+- Task 7 actual RED confirmed on aee67df24c25175a364401440e92d5cc7b228c58, CI 46229191110: Windows/macOS/Linux each 33/35, only version and --version expected failures; both actual Blender jobs succeeded. New version and Windows candidate build added, exact candidate source/full packaged runtime pending. [CI](https://github.com/sebia1993/nearnights/actions/runs/46229191110).
+- New candidate: complete prior five source jobs then branch-gated Windows x64 single EXE build with exact version resource, raw external Blender modules, GUI/manual/prompt CPU smoke, actual .blend reopen, asset PE/SHA/size validation. Final candidate CI pending, no artifact or release claimed. Publication and download checks remain separate.
