@@ -51,6 +51,8 @@ jobs:
         run: python -m unittest discover -s tests -p test_local_ai_lease.py -v
       - name: Local AI session lifecycle tests
         run: python -m unittest discover -s tests -p test_local_ai_session.py -v
+      - name: Local AI configuration binding tests
+        run: python -m unittest discover -s tests -p test_local_ai_binding.py -v
       - name: Full regression suite
         if: always()
         run: python -m unittest discover -s tests -v

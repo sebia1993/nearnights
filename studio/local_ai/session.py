@@ -3,6 +3,8 @@ from concurrent.futures import Future
 from queue import Empty, Full, Queue
 from threading import Event, Lock, Thread
 
+from .binding import SessionBinding
+
 
 class LocalAISession:
     """One session per explicit engine connection; callers poll futures on the UI thread.
@@ -18,6 +20,7 @@ class LocalAISession:
     def __init__(self, worker, runtime):
         self._worker = worker
         self._runtime = runtime
+        self._binding = None
         self._controller = worker.controller
         self._lock = Lock()
         self._stop = Event()
@@ -76,13 +79,21 @@ class LocalAISession:
         return not thread.is_alive()
 
     def _initialize(self):
+        # Real RuntimeController provides its validated config. Test adapters
+        # without a runtime config do not create a production ledger binding.
+        config = getattr(self._runtime, 'config', None)
+        if config is not None:
+            self._binding = SessionBinding(self._controller.store.db, config)
+            self._binding.bind()
         self._runtime.start()
+        if self._binding is not None:
+            self._binding.check()
         with self._lock:
             self._state = 'ready'
 
     def _run(self):
         try:
-            self._worker.run(self._stop, before_run=self._initialize, before_tick=self._drain)
+            self._worker.run(self._stop, before_run=self._initialize, before_tick=self._before_tick)
         except Exception as exc:
             # Never terminate an engine in an uncertain state or retry its jobs here.
             with self._lock:
@@ -99,6 +110,13 @@ class LocalAISession:
                     break
                 if future.set_running_or_notify_cancel():
                     future.set_exception(RuntimeError('Local AI session ended before command execution'))
+
+    def _before_tick(self):
+        if self._binding is not None:
+            self._binding.check()
+        self._drain()
+        if not self._stop.is_set() and self._binding is not None:
+            self._binding.check()
 
     def _drain(self):
         # Limit command processing so HTTP reconciliation cannot be starved.
