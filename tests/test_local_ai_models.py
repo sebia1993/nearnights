@@ -169,5 +169,31 @@ class ModelInventoryTests(unittest.TestCase):
         self.assertEqual((row.status, row.path), ('local_candidate', ext))
 
 
+    def test_official_reference_rejects_small_same_named_fixture(self):
+        from studio.local_ai.provenance import SDXL_BASE_REFERENCE, verify_official_sdxl
+        named = self.checkpoints / SDXL_BASE_REFERENCE.filename
+        named.write_bytes(self.raw)
+        row = inventory(ClientFixture([named.name]), self.config)[0]
+        with self.assertRaisesRegex(ValueError, 'size does not match'):
+            verify_official_sdxl(row)
+        self.assertEqual(named.read_bytes(), self.raw)
+
+    def test_official_reference_uses_existing_read_only_verifier(self):
+        from dataclasses import replace
+        from studio.local_ai.models import ModelVerification
+        from studio.local_ai.provenance import SDXL_BASE_REFERENCE, verify_official_sdxl
+        ref = SDXL_BASE_REFERENCE
+        row = inventory(ClientFixture(['SDXL/base.safetensors']), self.config)[0]
+        # Only a synthetic adapter test; no real model digest or inference.
+        candidate = replace(row, size_bytes=ref.size_bytes)
+        proof = ModelVerification(candidate.model_id, ref.sha256, ref.size_bytes)
+        with patch('studio.local_ai.models.verify_checkpoint', return_value=proof) as verifier:
+            self.assertIs(verify_official_sdxl(candidate), proof)
+            verifier.assert_called_once_with(candidate, ref.sha256)
+        with patch('studio.local_ai.models.verify_checkpoint', return_value=replace(proof, sha256='0' * 64)):
+            with self.assertRaises(ValueError):
+                verify_official_sdxl(candidate)
+
+
 if __name__ == '__main__':
     unittest.main()
