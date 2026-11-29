@@ -12,15 +12,15 @@ Do not release until all mandatory gates pass on the exact intended candidate SH
 
 ## Mandatory gates for final source and packaged candidate
 
-| Gate | Test/command | Status for source `1efda266` (future release SHA must rerun) |
+| Gate | Test/command | Status for final candidate `850986a` |
 |---|---|---|
-| Compile / cross-platform units | python -m compileall -q studio tests; python -m unittest discover -s tests -v; Windows/macOS/Linux | passed — CI 46225986625 |
-| Bilingual, strict schema, unsafe prompts, deterministic variants, retry and legacy unit regression | existing tests/test_prompt*.py and tests/test_studio.py | passed — CI 46225986625 |
-| Actual Tk GUI | python -m studio --smoke-gui (Windows/Linux) | passed — CI 46225986625 |
-| Actual common scene, templates and original V3 blob | existing Blender component/generator and blob guards | passed — CI 46225986625 |
-| Actual external queue, 3 templates, 6000x4000, PNG/JPEG, blend reopen, thumbnail, both modes cancellation/retry | python blender_tests/queue_smoke.py <blender> (Windows/Linux) | passed — CI 46225986625 |
-| Actual source CLI | python blender_tests/prompt_cli_smoke.py <blender> (Windows/Linux); internally --smoke-prompt with fixed fixture paths | passed — CI 46225986625 |
-| Windows x64 single EXE | version, freeze resources, startup/GUI, manual and actual prompt CLI smoke using EXE with separately installed Blender | not started |
+| Compile / cross-platform units | python -m compileall -q studio tests; python -m unittest discover -s tests -v; Windows/macOS/Linux | passed — CI 46242663846 |
+| Bilingual, strict schema, unsafe prompts, deterministic variants, retry and legacy unit regression | existing tests/test_prompt*.py and tests/test_studio.py | passed — CI 46242663846 |
+| Actual Tk GUI | python -m studio --smoke-gui (Windows/Linux) | passed — CI 46242663846 |
+| Actual common scene, templates and original V3 blob | existing Blender component/generator and blob guards | passed — CI 46242663846 |
+| Actual external queue, 3 templates, 6000x4000, PNG/JPEG, blend reopen, thumbnail, both modes cancellation/retry | python blender_tests/queue_smoke.py <blender> (Windows/Linux) | passed — CI 46242663846 |
+| Actual source CLI | python blender_tests/prompt_cli_smoke.py <blender> (Windows/Linux); internally --smoke-prompt with fixed fixture paths | passed — CI 46242663846 |
+| Windows x64 single EXE | version, freeze resources, startup/GUI, manual and actual prompt CLI smoke using EXE with separately installed Blender | passed — CI 46242663846 |
 | Release asset verification | exact candidate SHA, filename, size, SHA-256, direct download and byte/hash comparison | not started |
 | Notification | both approved recipients separately, deduplicate after actual download verification | not started |
 
@@ -37,3 +37,6 @@ Physical GPU, user device and subjective image quality: separate user validation
 - Exact SHA `677c9ee8b20fa47bab820c20ed6133992c0c9192`, [CI 46233333272](https://github.com/sebia1993/nearnights/actions/runs/46233333272): all five source jobs GREEN, three OS each 35/35, both actual Blender queues 4/4 and CLI 3/3. Frozen build/version metadata and GUI startup passed; [packaged job](https://github.com/sebia1993/nearnights/actions/runs/46233333272/job/141258235261) manual smoke timed out after 1200 seconds. No internal error evidence; frozen prompt and asset validation skipped; no candidate uploaded. New candidate adds frozen smoke error reporting contract and diagnostics, without removing any gate. Exact new candidate results pending.
 
 - Diagnostic SHA `98b718776c3b9fe72c6c9b89768d6482e6259208` [CI 46238187344](https://github.com/sebia1993/nearnights/actions/runs/46238187344): source 5/5, three OS 35/35, Windows/Linux actual queue 4/4 and CLI 3/3. Frozen manual RED now reports python312.dll ABI conflict importing unicodedata in Blender. Frozen GUI/version and invalid path reporting pass; remaining frozen prompt and asset gates not executed. New candidate isolates raw resources under blender_runtime; full exact-candidate verification pending.
+
+## Exact candidate GREEN (release pending)
+- `850986ae031b55259a4cde042638d70a6ed4858f` [CI 46242663846](https://github.com/sebia1993/nearnights/actions/runs/46242663846) 6/6; source unit 35/35 each OS, actual Blender queues 4/4 per Windows/Linux, source CLI 3/3, frozen Windows GUI/manual and prompt CLI 3/3, .blend reopen, PE x64, size and digest. Candidate 18671037 bytes, SHA256 2a852d510cf1ee9b01655fcf5a414702d60d9b56f48635ff68310daf83cdef38. Publication pinned to this candidate; public download and two emails remain pending.

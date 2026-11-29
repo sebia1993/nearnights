@@ -1,0 +1,115 @@
+name: Publish approved v0.2.0 verified candidate
+on:
+  push:
+    branches: [feature/blender-prompt-generation]
+    paths:
+      - '.github/workflows/publish-v0.2.0.yml'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: nearnights-release-v0.2.0
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'sebia1993/nearnights' && github.ref == 'refs/heads/feature/blender-prompt-generation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      CANDIDATE: '850986ae031b55259a4cde042638d70a6ed4858f'
+      RUN_ID: '46242663846'
+      ARTIFACT_ID: '15303720630'
+      ARTIFACT_DIGEST: 'sha256:9e6d0bab484bd0627bca1b8100d383f526349ac5611d06c6bde65be4b4403cd7'
+      EXE_SHA256: '2a852d510cf1ee9b01655fcf5a414702d60d9b56f48635ff68310daf83cdef38'
+      EXE_SIZE: '18671037'
+      TAG: v0.2.0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - name: Check exact previously verified candidate and artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = sebia1993/nearnights
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" > ci.json
+          jq -e --arg sha "$CANDIDATE" '.head_sha == $sha and .head_branch == "feature/blender-prompt-generation" and .status == "completed" and .conclusion == "success"' ci.json
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" > jobs.json
+          jq -e '.total_count == 6 and (.jobs | length == 6 and all(.[]; .conclusion == "success"))' jobs.json
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts" > artifacts.json
+          jq -e --arg id "$ARTIFACT_ID" --arg digest "$ARTIFACT_DIGEST" '([.artifacts[] | select((.id|tostring)==$id and .name=="NearNightsStudio-v0.2.0-windows-x64" and .expired==false and .digest==$digest)]|length)==1' artifacts.json
+          gh run download "$RUN_ID" --name NearNightsStudio-v0.2.0-windows-x64 --dir verified
+          python3 blender_tests/package_asset_smoke.py verified "$CANDIDATE"
+          test "$(stat -c%s verified/NearNightsStudio.exe)" = "$EXE_SIZE"
+          printf '%s  %s\n' "$EXE_SHA256" verified/NearNightsStudio.exe | sha256sum --check -
+      - name: Publish only exact approved files, without replacing any asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" > refs.json
+          jq -e --arg ref "refs/tags/$TAG" --arg sha "$CANDIDATE" 'all(.[] | select(.ref==$ref); .object.type=="commit" and .object.sha==$sha)' refs.json
+          if gh release view "$TAG" --json databaseId,tagName,isDraft,targetCommitish,url > existing.json 2> existing.err; then
+            jq -e --arg tag "$TAG" --arg sha "$CANDIDATE" '.tagName==$tag and .targetCommitish==$sha' existing.json
+            release_id=$(jq -er '.databaseId' existing.json)
+          else
+            # Distinguish genuine absence from auth/network failure before mutation.
+            gh api --paginate "repos/$GH_REPO/releases?per_page=100" --slurp > releases.json
+            jq -e --arg tag "$TAG" 'all(.[][]; .tag_name!=$tag)' releases.json
+            cat > notes.md <<'EOF'
+          ## NearNights Stock Image Studio v0.2.0
+          Windows x64 single EXE; Blender must be installed separately. Verified with Blender 5.0.1.
+          
+          - Offline Korean/English prompt analysis and strict scene configuration.
+          - Technology, Abstract and Product Background templates; existing manual mode retained.
+          - Editable color, material, lighting, camera, composition and deterministic variations.
+          - Shared batch queue, live logs, cancellation, selected retry, safe thumbnails, PNG/JPEG and optional .blend export.
+          
+          ### Verification
+          Exact candidate 850986ae031b55259a4cde042638d70a6ed4858f, CI https://github.com/sebia1993/nearnights/actions/runs/46242663846: 6/6 jobs passed. Windows/macOS/Linux each 35/35 unit tests; Windows/Linux source CPU rendering of all three templates at 6000x4000 (functional low-sample fixtures), PNG/JPEG, .blend reopen and both-mode cancellation/retry; actual Windows frozen GUI, manual CPU and three prompt CPU renders, blend reopen, PE AMD64 and file integrity verified.
+          Physical GPU, user device, Blender versions other than tested 5.0.1 and subjective image quality remain separate user validation.
+          
+          ### Use
+          Install Blender separately. Run NearNightsStudio.exe, select the Blender executable and output directory. Choose manual mode or enter a supported Korean/English prompt, analyze, edit/confirm and generate.
+          
+          ### Files
+          NearNightsStudio.exe (18671037 bytes), SHA256SUMS.txt, CANDIDATE_SHA.txt.
+          EOF
+            gh release create "$TAG" verified/NearNightsStudio.exe verified/SHA256SUMS.txt verified/CANDIDATE_SHA.txt --target "$CANDIDATE" --title 'NearNights Stock Image Studio v0.2.0' --notes-file notes.md --draft
+            gh release view "$TAG" --json databaseId,tagName,isDraft,targetCommitish,url > existing.json
+            jq -e --arg tag "$TAG" --arg sha "$CANDIDATE" '.tagName==$tag and .targetCommitish==$sha and .isDraft==true' existing.json
+            release_id=$(jq -er '.databaseId' existing.json)
+          fi
+          gh api "repos/$GH_REPO/releases/$release_id" > release.json
+          jq -e --arg tag "$TAG" --arg sha "$CANDIDATE" --arg digest "sha256:$EXE_SHA256" --argjson size "$EXE_SIZE" '.tag_name==$tag and .target_commitish==$sha and (.assets|length==3) and ([.assets[]|select(.name=="NearNightsStudio.exe" and .size==$size and .digest==$digest and .state=="uploaded")]|length==1) and ([.assets[]|select(.name=="SHA256SUMS.txt" or .name=="CANDIDATE_SHA.txt")]|length==2)' release.json
+          # Verify every uploaded asset byte-for-byte using authenticated draft download before publication.
+          mkdir -p draft-download
+          for name in NearNightsStudio.exe SHA256SUMS.txt CANDIDATE_SHA.txt; do
+            id=$(jq -er --arg n "$name" '.assets[]|select(.name==$n)|.id' release.json)
+            gh api -H 'Accept: application/octet-stream' "repos/$GH_REPO/releases/assets/$id" > "draft-download/$name"
+            cmp "verified/$name" "draft-download/$name"
+          done
+          if jq -e '.draft==true' release.json >/dev/null; then
+            gh release edit "$TAG" --draft=false
+          fi
+      - name: Verify actual public downloads and exact tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/git/ref/tags/$TAG" > tag.json
+          jq -e --arg sha "$CANDIDATE" '.object.type=="commit" and .object.sha==$sha' tag.json
+          gh api "repos/$GH_REPO/releases/tags/$TAG" > release-final.json
+          jq -e --arg tag "$TAG" --arg sha "$CANDIDATE" '.draft==false and .prerelease==false and .tag_name==$tag and .target_commitish==$sha and .published_at!=null and (.assets|length==3)' release-final.json
+          mkdir -p public-download
+          for name in NearNightsStudio.exe SHA256SUMS.txt CANDIDATE_SHA.txt; do
+            url=$(jq -er --arg n "$name" '.assets[]|select(.name==$n)|.browser_download_url' release-final.json)
+            curl --fail --location --retry 3 --output "public-download/$name" "$url"
+            cmp "verified/$name" "public-download/$name"
+          done
+          python3 blender_tests/package_asset_smoke.py public-download "$CANDIDATE"
+          test "$(stat -c%s public-download/NearNightsStudio.exe)" = "$EXE_SIZE"
+          printf '%s  %s\n' "$EXE_SHA256" public-download/NearNightsStudio.exe | sha256sum --check -
+          jq '{tag_name,draft,published_at,html_url,assets:[.assets[]|{name,size,digest,browser_download_url}]}' release-final.json
