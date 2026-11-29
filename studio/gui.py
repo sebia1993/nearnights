@@ -46,8 +46,13 @@ class Studio(tk.Tk):
         self.after(150, self.poll)
 
     def build(self):
-        frame = ttk.Frame(self, padding=16)
-        frame.pack(fill="both", expand=True)
+        from .local_ai.setup_wizard import SetupWizard
+        self.notebook = ttk.Notebook(self)
+        self.notebook.pack(fill="both", expand=True)
+        frame = ttk.Frame(self.notebook, padding=16)
+        self.notebook.add(frame, text="Blender")
+        self.local_ai_setup = SetupWizard(self.notebook)
+        self.notebook.add(self.local_ai_setup, text="Local AI 설정")
         frame.columnconfigure(1, weight=1)
         frame.rowconfigure(5, weight=1)
         frame.rowconfigure(8, weight=0)
