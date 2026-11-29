@@ -1,0 +1,27 @@
+# NN-A-002 final verification matrix — v0.2.0
+
+Do not release until all mandatory gates pass on the exact intended candidate SHA. Evidence below is historical, not approval to release. Final GREEN results must be updated with the actual candidate and CI links.
+
+## Prior RED / integration evidence
+
+- Test-only source: `4a86b53562e1e65aa64de12f496d5cbedf103dc8`; [CI 46224500137](https://github.com/sebia1993/nearnights/actions/runs/46224500137) completed failure. All three unit jobs: 32/33 pass, only missing --smoke-prompt test failed. Both actual Blender CLI jobs failed for the same intended missing flag.
+- [Windows Blender 5.0.1](https://github.com/sebia1993/nearnights/actions/runs/46224500137/job/141226384808): external queue 4/4 in 474.846 s.
+- [Linux Blender 5.0.1](https://github.com/sebia1993/nearnights/actions/runs/46224500137/job/141226384790): external queue 4/4 in 1043.598 s.
+- On both systems: real CPU 6000x4000 Technology PNG, Abstract JPEG, Product PNG (1 sample fixture), nonblank images, .blend reopen, bounded thumbnails, actual manual/prompt cancel and selected retry, original settings/seed and success SHA-256 preserved. Low sample is a functional test, not visual acceptance.
+- Earlier GUI package GREEN: `77fcafe55a5bfad4dc718e461c2d7d76186129f5`, [CI 46215770381](https://github.com/sebia1993/nearnights/actions/runs/46215770381); not current final proof.
+
+## Mandatory gates for final source and packaged candidate
+
+| Gate | Test/command | Status for new CLI candidate |
+|---|---|---|
+| Compile / cross-platform units | python -m compileall -q studio tests; python -m unittest discover -s tests -v; Windows/macOS/Linux | pending |
+| Bilingual, strict schema, unsafe prompts, deterministic variants, retry and legacy unit regression | existing tests/test_prompt*.py and tests/test_studio.py | pending |
+| Actual Tk GUI | python -m studio --smoke-gui (Windows/Linux) | pending |
+| Actual common scene, templates and original V3 blob | existing Blender component/generator and blob guards | pending |
+| Actual external queue, 3 templates, 6000x4000, PNG/JPEG, blend reopen, thumbnail, both modes cancellation/retry | python blender_tests/queue_smoke.py <blender> (Windows/Linux) | pending |
+| Actual source CLI | python blender_tests/prompt_cli_smoke.py <blender> (Windows/Linux); internally --smoke-prompt with fixed fixture paths | pending |
+| Windows x64 single EXE | version, freeze resources, startup/GUI, manual and actual prompt CLI smoke using EXE with separately installed Blender | not started |
+| Release asset verification | exact candidate SHA, filename, size, SHA-256, direct download and byte/hash comparison | not started |
+| Notification | both approved recipients separately, deduplicate after actual download verification | not started |
+
+Physical GPU, user device and subjective image quality: separate user validation pending. No external AI service or arbitrary prompt code execution. No v0.2.0 release or mail yet.

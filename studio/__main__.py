@@ -1,19 +1,69 @@
 """Desktop application and CI smoke entry point."""
 import argparse
+import json
 from pathlib import Path
 import sys
 from studio.core import Batch, Settings, png_dimensions
+
+
+def smoke_prompt(blender, output):
+    """Run fixed bilingual fixtures via the same validated controller and queue as the GUI."""
+    from studio.prompt.panel import PromptController
+
+    fixtures = (
+        ("AI chip, blue neon", "technology", "PNG"),
+        ("sphere, matte", "abstract", "JPEG"),
+        ("원형 제품 전시대, 스튜디오 조명", "product", "PNG"),
+    )
+    for prompt, template, image_format in fixtures:
+        controller = PromptController()
+        controller.set_prompt(prompt)
+        analysis = controller.analyze()
+        if not analysis.ready or analysis.spec.template != template:
+            raise RuntimeError(f"Prompt smoke analysis failed: {template}")
+        controller.edit({"width": 1024, "height": 768, "percent": 25,
+                         "samples": 4, "count": 1, "vary": False,
+                         "image_format": image_format, "save_blend": True})
+        controller.confirm()
+        batch = Batch(controller.build_settings(blender, output, "CPU"))
+        batch._run()
+        completed = []
+        errors = []
+        while not batch.events.empty():
+            kind, value = batch.events.get_nowait()
+            if kind == "done":
+                completed.append(value)
+            elif kind == "error":
+                errors.append(value)
+        if errors or len(completed) != 1:
+            raise RuntimeError(f"Prompt smoke batch failed: {template}: {errors}")
+        result = completed[0]
+        jobs = result["jobs"]
+        if not result["batch"] or len(jobs) != 1 or jobs[0]["status"] != "completed":
+            raise RuntimeError(f"Prompt smoke render failed: {template}: {jobs}")
+        manifest = Path(result["batch"]) / "manifest.json"
+        if json.loads(manifest.read_text(encoding="utf-8")) != jobs:
+            raise RuntimeError(f"Prompt smoke manifest mismatch: {template}")
+        job = jobs[0]
+        if any(not Path(job[key]).is_file() for key in ("image", "blend", "thumbnail", "log")):
+            raise RuntimeError(f"Prompt smoke missing output: {template}")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--smoke-gui", action="store_true")
     parser.add_argument("--smoke-render", action="store_true")
+    parser.add_argument("--smoke-prompt", action="store_true")
     parser.add_argument("--blender")
     parser.add_argument("--output")
     parser.add_argument("--percent", type=int, default=25)
     parser.add_argument("--palette", default="cyan")
     args = parser.parse_args()
+    if args.smoke_prompt:
+        if not args.blender or not args.output:
+            parser.error("--blender and --output required")
+        smoke_prompt(args.blender, args.output)
+        return
     if args.smoke_render:
         if not args.blender or not args.output:
             parser.error("--blender and --output required")
