@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "status": "pending_actual_runtime_verification",
+  "runtime": null,
+  "python": null,
+  "torch": null,
+  "backend": null,
+  "model": null,
+  "note": "Do not treat a null value as a supported version. Pin only after actual runtime and model verification."
+}
