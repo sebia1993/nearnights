@@ -47,6 +47,8 @@ jobs:
         run: python -m unittest discover -s tests -p test_local_ai_ui.py -v
       - name: Combined application startup smoke
         run: python -m studio --smoke-gui
+      - name: Local AI worker ownership tests
+        run: python -m unittest discover -s tests -p test_local_ai_lease.py -v
       - name: Full regression suite
         if: always()
         run: python -m unittest discover -s tests -v

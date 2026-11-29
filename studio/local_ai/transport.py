@@ -6,6 +6,8 @@ import uuid
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import connect
 
+from .lease import WorkerLease
+
 
 class ProgressTransport:
     """Owned by one worker thread, never by Tk. No external URL or proxy."""
@@ -72,9 +74,12 @@ class JobWorker:
 
     def run(self, stop):
         """Run on a background thread with a threading.Event; no Tk access."""
-        try:
-            while not stop.is_set():
-                self.tick()
-                stop.wait(1)
-        finally:
-            self.transport.close()
+        if stop.is_set():
+            return
+        with WorkerLease(self.controller.store.db):
+            try:
+                while not stop.is_set():
+                    self.tick()
+                    stop.wait(1)
+            finally:
+                self.transport.close()
