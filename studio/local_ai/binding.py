@@ -41,12 +41,16 @@ class SessionBinding:
 
     def _snapshot(self):
         config = self.config
-        return json.dumps({
+        snapshot = {
             'schema': 1, 'port': config.port, 'profile': config.profile,
             'managed': config.managed,
             'runtime': _identity(config.root, directory=True) if config.managed else None,
             'output': _identity(config.output, directory=True),
-        }, sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+        }
+        checkpoint_root = getattr(config, 'checkpoint_root', None)
+        if checkpoint_root is not None:
+            snapshot['checkpoint_root'] = _identity(checkpoint_root, directory=True)
+        return json.dumps(snapshot, sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
 
     def _check_paths(self):
         if (_identity(self.db, directory=False) != self._db_identity or

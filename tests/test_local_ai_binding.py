@@ -133,3 +133,25 @@ class BindingTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+    def test_checkpoint_folder_identity_is_bound_and_cannot_be_switched(self):
+        self.config.managed = True
+        models = self.root / 'models'
+        models.mkdir()
+        self.config.checkpoint_root = models
+        binding = self.bind()
+        self.write("INSERT INTO jobs VALUES ('job', 'queued')")
+        self.bind().check()
+        models.rename(self.root / 'old-models')
+        models.mkdir()
+        with self.assertRaises(ConfigurationMismatch):
+            binding.check()
+        with self.assertRaises(ConfigurationMismatch):
+            self.bind()
+
+    def test_legacy_binding_without_optional_model_folder_is_unchanged(self):
+        self.bind()
+        self.write("INSERT INTO jobs VALUES ('job', 'queued')")
+        self.config.checkpoint_root = None
+        self.bind().check()

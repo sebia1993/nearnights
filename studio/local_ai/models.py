@@ -126,6 +126,11 @@ def inventory(client, runtime_config, *, extra_roots=()) -> list[ModelInfo]:
         default = main.parent / 'models' / 'checkpoints'
         if default.exists():
             roots.append(_local_root(default))
+    configured_root = getattr(runtime_config, 'checkpoint_root', None)
+    if configured_root is not None:
+        if not runtime_config.managed:
+            raise ValueError('Configured checkpoint folder requires managed mode')
+        roots.append(_local_root(configured_root))
     roots.extend(_local_root(p) for p in extra_roots)
     roots = list(dict.fromkeys(roots))
     rows = []

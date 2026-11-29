@@ -77,5 +77,29 @@ class SetupTests(TestCase):
         self.assertEqual(self.path.read_text(encoding='utf-8'), 'broken')
 
 
+    def test_optional_model_folder_is_explicit_managed_setup(self):
+        for relative in ('python_embeded/python.exe', 'ComfyUI/main.py'):
+            file = self.root / relative
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.touch()
+        models = self.root / '외장 모델'
+        models.mkdir()
+        fields = dict(self.fields, managed=True, root=str(self.root), checkpoint_root=str(models))
+        self.assertEqual(config_from_fields(fields).checkpoint_root, models)
+        with self.assertRaises(ValueError):
+            config_from_fields(dict(fields, managed=False))
+        root = tk.Tk()
+        self.addCleanup(gc.collect)
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        wizard = SetupWizard(root, config_path=self.path)
+        for key, value in fields.items():
+            wizard.vars[key].set(value)
+        wizard.save()
+        self.assertEqual(load_runtime_config(self.path).checkpoint_root, models)
+        second = SetupWizard(root, config_path=self.path)
+        self.assertEqual(second.vars['checkpoint_root'].get(), str(models))
+
+
 if __name__ == '__main__':
     main()

@@ -11,6 +11,7 @@ from .runtime import RuntimeController
 
 def config_from_fields(fields):
     root, output = fields['root'].strip(), fields['output'].strip()
+    checkpoint_root = fields.get('checkpoint_root', '').strip()
     if not output or (fields['managed'] and not root):
         raise ValueError('설치 및 출력 폴더를 선택하세요.')
     if not Path(output).is_absolute() or (root and not Path(root).is_absolute()):
@@ -20,7 +21,8 @@ def config_from_fields(fields):
     except ValueError as exc:
         raise ValueError('포트는 1~65535 정수여야 합니다.') from exc
     return validate_runtime(RuntimeConfig(Path(root) if root else Path.home(), port,
-                                         fields['profile'], fields['managed'], Path(output)))
+                                         fields['profile'], fields['managed'], Path(output),
+                                         Path(checkpoint_root) if checkpoint_root else None))
 
 
 def check_connection(config):
@@ -38,7 +40,7 @@ class SetupWizard(ttk.Frame):
         self.on_saved = on_saved
         self.status = tk.StringVar(self, '먼저 설치 및 출력 경로를 선택하세요. 자동 다운로드는 하지 않습니다.')
         self.vars = {k: tk.StringVar(self, v) for k, v in
-                     dict(root='', output='', port='8188', profile='GPU').items()}
+                     dict(root='', output='', port='8188', profile='GPU', checkpoint_root='').items()}
         self.vars['managed'] = tk.BooleanVar(self, False)
         self._results = Queue(maxsize=1)
         self._busy = False
@@ -50,7 +52,8 @@ class SetupWizard(ttk.Frame):
         else:
             if config is not None:
                 for key, var in self.vars.items():
-                    var.set(getattr(config, key))
+                    value = getattr(config, key)
+                    var.set('' if value is None else value)
                 self.status.set('저장된 설정 불러오기 완료 · 실제 연결은 별도 확인하세요.')
 
     def _build(self):
@@ -66,13 +69,17 @@ class SetupWizard(ttk.Frame):
         ttk.Entry(self, textvariable=self.vars['port']).grid(row=5, column=1, sticky='w', padx=8)
         ttk.Label(self, text='실행 프로필').grid(row=6, column=0, sticky='w', pady=5)
         ttk.Combobox(self, textvariable=self.vars['profile'], values=PROFILES, state='readonly').grid(row=6, column=1, sticky='w', padx=8)
+        ttk.Label(self, text='추가 SDXL 모델 폴더 (관리형, 선택)').grid(row=7, column=0, sticky='w', pady=5)
+        ttk.Entry(self, textvariable=self.vars['checkpoint_root']).grid(row=7, column=1, sticky='ew', padx=8)
+        ttk.Button(self, text='찾아보기', command=lambda: self.browse('checkpoint_root')).grid(row=7, column=2)
+        ttk.Label(self, text='외장 모델 폴더는 기존 파일을 옮기거나 수정하지 않습니다. 기존 서버 연결 모드에서는 비워 두고 서버에서 설정하세요.', wraplength=700).grid(row=8, column=0, columnspan=3, sticky='w')
         buttons = ttk.Frame(self)
-        buttons.grid(row=7, column=0, columnspan=3, sticky='w', pady=12)
+        buttons.grid(row=9, column=0, columnspan=3, sticky='w', pady=12)
         self.save_button = ttk.Button(buttons, text='설정 저장', command=self.save)
         self.save_button.pack(side='left')
         self.probe_button = ttk.Button(buttons, text='기존 서버 연결 확인', command=self.probe)
         self.probe_button.pack(side='left', padx=8)
-        ttk.Label(self, textvariable=self.status, wraplength=700, justify='left').grid(row=8, column=0, columnspan=3, sticky='w')
+        ttk.Label(self, textvariable=self.status, wraplength=700, justify='left').grid(row=10, column=0, columnspan=3, sticky='w')
 
     def browse(self, key):
         selected = filedialog.askdirectory(parent=self)

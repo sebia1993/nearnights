@@ -9,7 +9,8 @@ import sys
 import time
 import uuid
 
-from .config import HOST, RuntimeConfig, data_directory, runtime_command, validate_runtime
+from .config import (HOST, RuntimeConfig, create_managed_model_paths, data_directory,
+                     runtime_command, validate_runtime)
 
 REQUIRED_NODES = frozenset(("CheckpointLoaderSimple", "CLIPTextEncode",
                             "EmptyLatentImage", "KSampler", "VAEDecode", "SaveImage"))
@@ -80,8 +81,9 @@ class RuntimeController:
             return
         if self.owns_process():
             raise RuntimeError("이미 관리형 엔진이 실행 중입니다.")
-        args = runtime_command(self.config)
         self._check_port()
+        model_paths_file = create_managed_model_paths(self.config, self.data_dir)
+        args = runtime_command(self.config, model_paths_file=model_paths_file)
         log_dir = self.data_dir / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
         self.log_path = log_dir / f"comfyui-{uuid.uuid4().hex}.log"

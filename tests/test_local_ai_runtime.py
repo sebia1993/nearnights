@@ -137,5 +137,29 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(spawn.call_count, 2)
 
 
+    def test_managed_start_passes_generated_checkpoint_config(self):
+        self.portable()
+        models = self.root / '외장 모델'
+        models.mkdir()
+        original = self.root / 'ComfyUI' / 'extra_model_paths.yaml'
+        original.write_text('existing: keep', encoding='utf-8')
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        controller = RuntimeController(self.config(port=port, checkpoint_root=models),
+                                       data_dir=self.root / 'app-data')
+        with patch("studio.local_ai.runtime.subprocess.Popen") as spawn, patch.object(controller, "probe", return_value={"system": {}, "devices": [{"type": "cpu"}]}):
+            spawn.return_value.poll.return_value = None
+            controller.start()
+            try:
+                args = spawn.call_args.args[0]
+                path = Path(args[args.index('--extra-model-paths-config') + 1])
+                self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {'nearnights': {'checkpoints': str(models.resolve())}})
+                self.assertEqual(original.read_text(encoding='utf-8'), 'existing: keep')
+                self.assertFalse(spawn.call_args.kwargs['shell'])
+            finally:
+                controller.stop()
+
+
 if __name__ == "__main__":
     unittest.main()

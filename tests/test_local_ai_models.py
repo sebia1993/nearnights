@@ -160,5 +160,14 @@ class ModelInventoryTests(unittest.TestCase):
         self.assertEqual(json.loads(dest.read_text(encoding='utf-8')), data)
 
 
+    def test_configured_model_root_is_inventory_candidate_and_deduplicated(self):
+        from dataclasses import replace
+        ext = self.external / 'external.safetensors'
+        ext.write_bytes(self.raw)
+        config = replace(self.config, checkpoint_root=self.external)
+        row = inventory(ClientFixture(['external.safetensors']), config, extra_roots=(self.external,))[0]
+        self.assertEqual((row.status, row.path), ('local_candidate', ext))
+
+
 if __name__ == '__main__':
     unittest.main()
