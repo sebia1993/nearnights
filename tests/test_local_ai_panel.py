@@ -126,6 +126,19 @@ class PanelTests(unittest.TestCase):
         self.assertEqual([x for x in self.session.calls if x[0] == 'enqueue'], [('enqueue', (request,))])
         self.assertFalse(self.session.pending['enqueue'].done())
 
+    def test_presets_and_random_start_seed_flow_into_generation_request(self):
+        self.panel.original.insert('1.0', 'test')
+        self.panel.vars['model_id'].set('base.safetensors')
+        self.panel.confirm_model.set(True)
+        self.panel.vars['count'].set('4')
+        self.panel.generation_options.preset.set('832 × 1216')
+        self.panel.generation_options.apply_preset()
+        with patch('studio.local_ai.options.randbelow', return_value=123):
+            self.panel.generation_options.random_button.invoke()
+        self.panel.generate()
+        request = next(args[0] for action, args in self.session.calls if action == 'enqueue')
+        self.assertEqual((request.width, request.height, request.seed, request.count), (832, 1216, 123, 4))
+
     def test_queue_and_event_progress_are_job_specific(self):
         job = dict(id='a', status='running', cancel_requested=False, request=SimpleNamespace(seed=7, steps=20))
         self.panel.show_jobs([job, dict(job, id='b', status='completed')])

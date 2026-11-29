@@ -5,6 +5,8 @@ from threading import Thread
 import tkinter as tk
 from tkinter import ttk, filedialog
 
+from .options import GenerationOptions
+
 
 def create_session():
     """Called on a background thread only after the user selects Connect."""
@@ -90,6 +92,8 @@ class LocalAIPanel(ttk.Frame):
             options.columnconfigure(col, weight=1)
             ttk.Label(options, text=label).grid(row=1, column=col, sticky='w')
             ttk.Entry(options, textvariable=self.vars[key], width=8).grid(row=2, column=col, sticky='ew', padx=(0, 4))
+        self.generation_options = GenerationOptions(options, self.vars, self.status)
+        self.generation_options.grid(row=3, column=0, columnspan=6, sticky='w', pady=4)
         ttk.Checkbutton(self, text='선택 모델의 SDXL 호환성 및 사용권을 직접 확인했습니다.', variable=self.confirm_model).grid(row=4, column=0, sticky='w')
         actions = ttk.Frame(self)
         actions.grid(row=5, column=0, sticky='ew', pady=4)
