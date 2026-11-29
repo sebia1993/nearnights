@@ -217,6 +217,33 @@ class SessionTests(unittest.TestCase):
         inv.assert_called_once_with(fixture.controller.client, fixture.runtime.config)
         verify.assert_called_once_with(row)
 
+    def test_runtime_info_uses_fresh_probe_and_omits_raw_arguments(self):
+        fixture = Fixture(self.db)
+        session = self.make_session(fixture)
+        fixture.runtime.config = SimpleNamespace(profile='CPU')
+        from unittest.mock import Mock
+        fixture.runtime.probe = Mock(return_value={
+            'system': {'os': 'nt', 'comfyui_version': '0.3.99',
+                       'python_version': '3.12.10 (build info)',
+                       'pytorch_version': '2.8.0', 'ram_total': 32, 'ram_free': 16,
+                       'argv': ['PRIVATE PATH']},
+            'devices': [{'type': 'cpu', 'name': 'cpu', 'index': None,
+                         'vram_total': 32, 'vram_free': 16}],
+        })
+        session._binding = Mock()
+        self.assertEqual(session._ARITY['runtime_info'], 0)
+        result = session._execute('runtime_info', ())
+        self.assertEqual(result['status'], 'runtime_reported_only')
+        self.assertNotIn('PRIVATE PATH', repr(result))
+        fixture.runtime.probe.assert_called_once_with()
+        session._binding.check.assert_called_once_with()
+
+    def test_runtime_info_rejects_missing_configuration(self):
+        fixture = Fixture(self.db)
+        session = self.make_session(fixture)
+        with self.assertRaisesRegex(ValueError, 'configuration'):
+            session._execute('runtime_info', ())
+
     def test_unknown_job_blocks_close(self):
         fixture = Fixture(self.db)
         fixture.rows.append({'id': 'uncertain', 'status': 'unknown'})

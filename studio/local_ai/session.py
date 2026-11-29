@@ -14,7 +14,7 @@ class LocalAISession:
     keep the session alive until close has completed; there is no forced stop.
     """
 
-    _ARITY = {'models': 0, 'verify_model': 1, 'jobs': 0, 'enqueue': 1, 'cancel': 1, 'retry': 1, 'preview': 1, 'export': 2, 'close': 0}
+    _ARITY = {'models': 0, 'runtime_info': 0, 'verify_model': 1, 'jobs': 0, 'enqueue': 1, 'cancel': 1, 'retry': 1, 'preview': 1, 'export': 2, 'close': 0}
     _TERMINAL = frozenset(('completed', 'failed', 'cancelled'))
 
     def __init__(self, worker, runtime):
@@ -144,6 +144,15 @@ class LocalAISession:
         controller = self._controller
         if action == 'models':
             return controller.client.available_models()
+        if action == 'runtime_info':
+            config = getattr(self._runtime, 'config', None)
+            if config is None:
+                raise ValueError('Runtime configuration is required')
+            from .runtime_evidence import runtime_evidence
+            result = runtime_evidence(self._runtime.probe(), config.profile)
+            if self._binding is not None:
+                self._binding.check()
+            return result
         if action == 'verify_model':
             config = getattr(self._runtime, 'config', None)
             if config is None or not config.managed:
