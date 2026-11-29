@@ -100,60 +100,82 @@ class QueueSmoke(unittest.TestCase):
 
     def test_full_resolution(self):
         with tempfile.TemporaryDirectory() as root:
-            settings = self.settings(root, "sphere, matte", width=6000,height=4000,
-                                     percent=100,samples=1,count=1,image_format="PNG")
-            self.run_batch(settings)
+            # All three approved categories must produce a real 24 MP image.
+            for prompt, fmt in (("AI chip, blue neon", "PNG"),
+                                ("sphere, matte", "JPEG"),
+                                ("round podium, studio lighting", "PNG")):
+                with self.subTest(prompt=prompt, format=fmt):
+                    settings = self.settings(root, prompt, width=6000, height=4000,
+                                             percent=100, samples=1, count=1,
+                                             image_format=fmt, save_blend=True)
+                    self.run_batch(settings)
 
     def test_real_blender_cancel_and_selected_retry(self):
         with tempfile.TemporaryDirectory() as root:
             settings = self.settings(root,"sphere, matte",width=2048,height=1536,
                                      percent=100,samples=32,count=2,save_blend=True)
-            # Preserve an actual previously rendered asset. No fake child command:
-            # wrap the real launcher only to observe its process object.
-            original = self.run_batch(self.settings(root,"sphere",width=1024,height=768,
-                                   percent=25,samples=4,count=1))["jobs"][0]
-            original_path = Path(original["image"])
-            before = hashlib.sha256(original_path.read_bytes()).hexdigest()
-            launched = []
-            launch = core.launch_blender
-            def observe(args, log):
-                process = launch(args, log)
-                launched.append((process, Path(log.name)))
-                return process
-            batch = Batch(settings)
-            with patch("studio.core.launch_blender", side_effect=observe):
-                batch.start()
-                try:
-                    deadline = time.monotonic()+90
-                    while time.monotonic()<deadline:
-                        if launched:
-                            proc, log = launched[0]
-                            if proc.poll() is not None:
-                                self.fail("Blender exited before cancellation")
-                            if "RENDER_DEVICE=CPU" in log.read_text(encoding="utf-8",errors="replace"):
-                                break
-                        time.sleep(.02)
-                    else:
-                        self.fail("Actual Blender did not reach render setup")
-                    batch.cancel()
-                    batch.thread.join(20)
-                    self.assertFalse(batch.thread.is_alive())
-                finally:
-                    batch.cancel()
-                    batch.thread.join(20)
-            self.assertEqual(len(launched),1)
-            self.assertIsNotNone(launched[0][0].poll(), "Blender child still alive")
-            done = self.result(batch)
-            self.assertEqual([j["status"] for j in done["jobs"]],["cancelled","cancelled"])
-            for job in done["jobs"]:
-                for key in ("image","blend","thumbnail"):
+            original_settings = self.settings(root,"sphere",width=1024,height=768,
+                                               percent=25,samples=4,count=1)
+            self.exercise_real_cancel_retry(settings, original_settings)
+
+    def test_manual_real_blender_cancel_and_selected_retry(self):
+        with tempfile.TemporaryDirectory() as root:
+            settings = Settings(BLENDER, root, device="CPU", samples=16, percent=25,
+                                count=2, palette="violet", seed=117)
+            original_settings = replace(settings, count=1, samples=4)
+            self.exercise_real_cancel_retry(settings, original_settings)
+
+    def exercise_real_cancel_retry(self, settings, original_settings):
+        # Preserve an actual previously rendered asset. No fake child command:
+        # wrap the real launcher only to observe its process object.
+        original = self.run_batch(original_settings)["jobs"][0]
+        original_path = Path(original["image"])
+        before = hashlib.sha256(original_path.read_bytes()).hexdigest()
+        launched = []
+        launch = core.launch_blender
+        def observe(args, log):
+            process = launch(args, log)
+            launched.append((process, Path(log.name)))
+            return process
+        batch = Batch(settings)
+        with patch("studio.core.launch_blender", side_effect=observe):
+            batch.start()
+            try:
+                deadline = time.monotonic()+90
+                while time.monotonic()<deadline:
+                    if launched:
+                        proc, log = launched[0]
+                        if proc.poll() is not None:
+                            self.fail("Blender exited before cancellation")
+                        if "RENDER_DEVICE=CPU" in log.read_text(encoding="utf-8",errors="replace"):
+                            break
+                    time.sleep(.02)
+                else:
+                    self.fail("Actual Blender did not reach render setup")
+                batch.cancel()
+                batch.thread.join(20)
+                self.assertFalse(batch.thread.is_alive())
+            finally:
+                batch.cancel()
+                batch.thread.join(20)
+        self.assertEqual(len(launched),1)
+        self.assertIsNotNone(launched[0][0].poll(), "Blender child still alive")
+        done = self.result(batch)
+        self.assertEqual([j["status"] for j in done["jobs"]],["cancelled","cancelled"])
+        for job in done["jobs"]:
+            for key in ("image","blend","thumbnail"):
+                if job.get(key):
                     self.assertFalse(Path(job[key]).exists())
-            retry = self.run_batch(settings,[done["jobs"][0]])
-            self.assertEqual(len(retry["jobs"]),1)
-            self.assertEqual(retry["jobs"][0]["seed"],done["jobs"][0]["seed"])
-            self.assertEqual(retry["jobs"][0]["resolved_spec"],done["jobs"][0]["resolved_spec"])
-            self.assertNotEqual(retry["batch"],done["batch"])
-            self.assertEqual(hashlib.sha256(original_path.read_bytes()).hexdigest(),before)
+            if job.get("blend"):
+                self.assertFalse(Path(job["blend"] + "1").exists())
+        retry = self.run_batch(settings,[done["jobs"][0]])
+        self.assertEqual(len(retry["jobs"]),1)
+        self.assertEqual(retry["jobs"][0]["seed"],done["jobs"][0]["seed"])
+        self.assertEqual(retry["jobs"][0].get("resolved_spec"),done["jobs"][0].get("resolved_spec"))
+        for key in ("device", "palette", "percent", "samples", "vary_camera", "scene_spec", "prompt_text"):
+            self.assertEqual(retry["jobs"][0][key], done["jobs"][0][key])
+        self.assertNotEqual(retry["batch"],done["batch"])
+        self.assertEqual(hashlib.sha256(original_path.read_bytes()).hexdigest(),before)
 
 
 if __name__ == "__main__":
