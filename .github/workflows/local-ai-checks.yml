@@ -24,6 +24,12 @@ jobs:
         run: python -m compileall -q studio tests
       - name: Local runtime tests
         run: python -m unittest discover -s tests -p test_local_ai_runtime.py -v
+      - name: Local configuration tests
+        run: python -m unittest discover -s tests -p test_local_ai_config.py -v
+      - name: SDXL workflow tests
+        run: python -m unittest discover -s tests -p test_local_ai_workflow.py -v
+      - name: Local API client tests
+        run: python -m unittest discover -s tests -p test_local_ai_client.py -v
       - name: Full regression suite
         if: always()
         run: python -m unittest discover -s tests -v

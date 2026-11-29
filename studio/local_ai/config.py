@@ -63,3 +63,59 @@ def runtime_command(config: RuntimeConfig) -> list[str]:
     elif config.profile == "LOW_VRAM":
         args.append("--lowvram")
     return args
+
+
+CONFIG_KEYS = frozenset(('schema', 'root', 'port', 'profile', 'managed', 'output'))
+CONFIG_LIMIT = 65536
+
+
+def load_runtime_config(path=None):
+    """Return None on first use; never silently repair a broken configuration."""
+    import json
+    path = Path(path) if path is not None else data_directory() / 'runtime.json'
+    try:
+        with path.open('rb') as stream:
+            raw = stream.read(CONFIG_LIMIT + 1)
+    except FileNotFoundError:
+        return None
+    try:
+        if len(raw) > CONFIG_LIMIT:
+            raise ValueError('configuration too large')
+        data = json.loads(raw)
+        if not isinstance(data, dict) or data.keys() != CONFIG_KEYS:
+            raise ValueError('invalid configuration fields')
+        if type(data['schema']) is not int or data['schema'] != 1:
+            raise ValueError('unsupported configuration schema')
+        for field in ('root', 'output'):
+            if not isinstance(data[field], str) or '\x00' in data[field] or not Path(data[field]).is_absolute():
+                raise ValueError('invalid configuration path')
+        config = RuntimeConfig(Path(data['root']), data['port'], data['profile'],
+                               data['managed'], Path(data['output']))
+        return validate_runtime(config)
+    except (ValueError, TypeError, OSError) as exc:
+        raise ValueError('저장된 Local AI 설정을 확인하세요. 설치 및 출력 드라이브가 연결되어 있어야 합니다.') from exc
+
+
+def save_runtime_config(config: RuntimeConfig, path=None) -> Path:
+    """Validate and atomically persist only the supported local settings."""
+    import json
+    import tempfile
+    config = validate_runtime(config)
+    path = Path(path) if path is not None else data_directory() / 'runtime.json'
+    data = {'schema': 1, 'root': str(config.root), 'port': config.port,
+            'profile': config.profile, 'managed': config.managed, 'output': str(config.output)}
+    raw = json.dumps(data, ensure_ascii=False, indent=2).encode('utf-8')
+    if len(raw) > CONFIG_LIMIT:
+        raise ValueError('설정 파일 크기 제한을 초과했습니다.')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix='.runtime-', suffix='.tmp', dir=path.parent)
+    temp = Path(name)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+    return path

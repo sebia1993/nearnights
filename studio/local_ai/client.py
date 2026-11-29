@@ -1,0 +1,122 @@
+"""Bounded direct loopback ComfyUI HTTP client; never retries submissions."""
+from http.client import HTTPConnection, HTTPException
+import json
+import re
+from urllib.parse import urlencode
+import uuid
+
+from .config import HOST
+from .models import checkpoint_names, relative_name
+from .runtime import REQUIRED_NODES
+from .workflow import validate_workflow
+
+MAX_JSON = 16 * 1024 * 1024
+MAX_IMAGE = 32 * 1024 * 1024
+
+
+class EngineError(RuntimeError):
+    pass
+
+
+class SubmissionUnknown(EngineError):
+    """The server may have accepted the job. Reconcile; never blindly resubmit."""
+
+
+def prompt_uuid(value):
+    if not isinstance(value, str):
+        raise ValueError('Invalid prompt identifier')
+    try:
+        if str(uuid.UUID(value)) != value:
+            raise ValueError('Invalid prompt identifier')
+    except (ValueError, AttributeError) as exc:
+        raise ValueError('Invalid prompt identifier') from exc
+    return value
+
+
+class ComfyClient:
+    def __init__(self, port: int = 8188, *, timeout: float = 10):
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise ValueError('Invalid local port')
+        if type(timeout) not in (int, float) or not 0 < timeout <= 60:
+            raise ValueError('Invalid timeout')
+        self.port = port
+        self.timeout = timeout
+
+    def _request(self, method, path, payload=None, *, image=False, submitting=False):
+        body = None if payload is None else json.dumps(payload, ensure_ascii=False, allow_nan=False).encode('utf-8')
+        headers = {'Accept': 'image/png' if image else 'application/json'}
+        if body is not None:
+            headers['Content-Type'] = 'application/json; charset=utf-8'
+        conn = HTTPConnection(HOST, self.port, timeout=self.timeout)
+        try:
+            conn.request(method, path, body=body, headers=headers)
+            response = conn.getresponse()
+            if response.status != 200:
+                if submitting and response.status not in (400, 422):
+                    raise SubmissionUnknown(f'Uncertain prompt submission (HTTP {response.status})')
+                raise EngineError(f'ComfyUI request rejected (HTTP {response.status})')
+            limit = MAX_IMAGE if image else MAX_JSON
+            raw = response.read(limit + 1)
+            if len(raw) > limit:
+                raise ValueError('Response exceeds size limit')
+            if image:
+                if not raw.startswith(b'\x89PNG\r\n\x1a\n'):
+                    raise ValueError('Expected PNG data')
+                return raw
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError('Expected JSON object')
+            return data
+        except (OSError, HTTPException, ValueError) as exc:
+            if submitting:
+                raise SubmissionUnknown('Prompt submission result is unknown; reconcile before retry') from exc
+            raise EngineError('Local ComfyUI connection or response failed') from exc
+        finally:
+            conn.close()
+
+    def system_stats(self) -> dict:
+        return self._request('GET', '/system_stats')
+
+    def object_info(self) -> dict:
+        info = self._request('GET', '/object_info')
+        if not REQUIRED_NODES.issubset(info):
+            raise EngineError('Required SDXL core nodes are missing')
+        return info
+
+    def available_models(self) -> list[str]:
+        try:
+            return checkpoint_names(self.object_info())
+        except ValueError as exc:
+            raise EngineError('Unable to read checkpoint inventory') from exc
+
+    def submit(self, workflow: dict, client_id: str) -> str:
+        model = validate_workflow(workflow)
+        client_id = prompt_uuid(client_id)
+        if model not in self.available_models():
+            raise EngineError('Selected checkpoint is not available')
+        data = self._request('POST', '/prompt', {'prompt': workflow, 'client_id': client_id}, submitting=True)
+        try:
+            if data.get('node_errors') or data.get('error'):
+                raise ValueError('Unexpected prompt response')
+            return prompt_uuid(data['prompt_id'])
+        except (KeyError, ValueError, TypeError) as exc:
+            raise SubmissionUnknown('Prompt identifier unavailable; reconcile before retry') from exc
+
+    def history(self, prompt_id: str) -> dict:
+        return self._request('GET', '/history/' + prompt_uuid(prompt_id))
+
+    def queue(self) -> dict:
+        data = self._request('GET', '/queue')
+        if not all(isinstance(data.get(key), list) for key in ('queue_running', 'queue_pending')):
+            raise EngineError('Invalid engine queue')
+        return data
+
+    def fetch_image(self, image_ref: dict) -> bytes:
+        if not isinstance(image_ref, dict) or image_ref.get('type') != 'output':
+            raise ValueError('Expected an output image reference')
+        filename = relative_name(image_ref.get('filename'))
+        folder = relative_name(image_ref.get('subfolder')).replace('\\', '/')
+        if not re.fullmatch(r'nearnights/[0-9a-f]{32}', folder) or not re.fullmatch(r'image_\d+_?\.png', filename):
+            raise ValueError('Image is outside the app-generated output namespace')
+        query = urlencode({'filename': filename, 'subfolder': image_ref['subfolder'], 'type': 'output'})
+        return self._request('GET', '/view?' + query, image=True)
