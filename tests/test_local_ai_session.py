@@ -1,0 +1,207 @@
+"""Session lifecycle tests use a real worker lease and simulated engine/ledger."""
+from pathlib import Path
+from queue import Queue
+from tempfile import TemporaryDirectory
+from threading import Event, get_ident
+from time import monotonic, sleep
+from types import SimpleNamespace
+import unittest
+
+from studio.local_ai.lease import WorkerLease
+from studio.local_ai.session import LocalAISession
+from studio.local_ai.transport import JobWorker
+
+
+class Fixture:
+    def __init__(self, db, managed=True):
+        self.rows = []
+        self.calls = []
+        self.started = Event()
+        self.release_start = Event()
+        self.release_start.set()
+        self.fail = False
+        self.managed = managed
+        self.store = SimpleNamespace(db=db, list_jobs=lambda: list(self.rows), enqueue=self.enqueue)
+        self.runtime = SimpleNamespace(start=self.start, stop=self.stop,
+                                       owns_process=lambda: self.managed and self.started.is_set())
+        self.controller = SimpleNamespace(store=self.store, client=SimpleNamespace(available_models=self.models),
+                                           events=Queue(), cancel=self.cancel, retry=self.retry,
+                                           run_pending=self.tick)
+        self.worker = JobWorker(self.controller, SimpleNamespace(close=lambda: None))
+
+    def record(self, name):
+        self.calls.append((name, get_ident()))
+
+    def start(self):
+        self.record('start')
+        if not self.release_start.wait(5) or self.fail:
+            raise RuntimeError('preflight failed')
+        self.started.set()
+
+    def stop(self):
+        self.record('stop')
+        self.started.clear()
+
+    def tick(self):
+        self.record('tick')
+
+    def models(self):
+        self.record('models')
+        return ['base.safetensors']
+
+    def enqueue(self, request):
+        self.record('enqueue')
+        self.rows.append({'id': 'job', 'status': 'queued'})
+        return ['job']
+
+    def cancel(self, job):
+        self.record('cancel')
+        self.rows[0]['status'] = 'cancelled'
+
+    def retry(self, job):
+        self.record('retry')
+        return 'retry'
+
+
+class SessionTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.db = Path(temp.name) / 'jobs.db'
+
+    def wait_state(self, session, expected):
+        deadline = monotonic() + 5
+        while session.state != expected and monotonic() < deadline:
+            sleep(.01)
+        self.assertEqual(session.state, expected)
+
+    def make_session(self, fixture):
+        session = LocalAISession(fixture.worker, fixture.runtime)
+        self.addCleanup(self.cleanup_session, session, fixture)
+        return session
+
+    def cleanup_session(self, session, fixture):
+        fixture.release_start.set()
+        fixture.rows.clear()
+        if session.state == 'starting':
+            deadline = monotonic() + 5
+            while session.state == 'starting' and monotonic() < deadline:
+                sleep(.01)
+        if session.state == 'ready':
+            session.submit('close').result(timeout=5)
+        session.join(5)
+
+    def test_commands_are_serial_and_off_calling_thread(self):
+        fixture = Fixture(self.db)
+        session = self.make_session(fixture)
+        session.start()
+        self.wait_state(session, 'ready')
+        self.assertEqual(session.submit('models').result(timeout=5), ['base.safetensors'])
+        self.assertEqual(session.submit('enqueue', object()).result(timeout=5), ['job'])
+        self.assertEqual(session.submit('jobs').result(timeout=5)[0]['status'], 'queued')
+        session.submit('cancel', 'job').result(timeout=5)
+        self.assertEqual(session.submit('retry', 'job').result(timeout=5), 'retry')
+        session.submit('close').result(timeout=5)
+        self.assertTrue(session.join(5))
+        self.assertEqual(session.state, 'closed')
+        self.assertEqual(fixture.calls[0][0], 'start')
+        self.assertEqual(fixture.calls[-1][0], 'stop')
+        self.assertEqual(len({tid for _, tid in fixture.calls}), 1)
+        self.assertNotEqual(fixture.calls[0][1], get_ident())
+
+    def test_close_refuses_unfinished_work_and_does_not_stop_shared_engine(self):
+        fixture = Fixture(self.db, managed=False)
+        session = self.make_session(fixture)
+        session.start()
+        self.wait_state(session, 'ready')
+        session.submit('enqueue', object()).result(timeout=5)
+        with self.assertRaises(RuntimeError):
+            session.submit('close').result(timeout=5)
+        self.assertEqual(session.state, 'ready')
+        session.submit('cancel', 'job').result(timeout=5)
+        session.submit('close').result(timeout=5)
+        self.assertTrue(session.join(5))
+        self.assertNotIn('stop', [name for name, _ in fixture.calls])
+
+    def test_lease_contention_prevents_engine_start(self):
+        fixture = Fixture(self.db)
+        session = self.make_session(fixture)
+        with WorkerLease(self.db):
+            session.start()
+            self.assertTrue(session.join(5))
+            self.assertEqual(session.state, 'failed')
+            self.assertIn('WorkerBusy', session.error)
+            self.assertEqual(fixture.calls, [])
+
+    def test_failed_runtime_preflight_prevents_dispatch(self):
+        fixture = Fixture(self.db)
+        fixture.fail = True
+        session = self.make_session(fixture)
+        session.start()
+        self.assertTrue(session.join(5))
+        self.assertEqual(session.state, 'failed')
+        self.assertEqual([name for name, _ in fixture.calls], ['start'])
+        with self.assertRaises(RuntimeError):
+            session.submit('enqueue', object())
+        with WorkerLease(self.db):
+            pass
+
+    def test_start_is_nonblocking_and_commands_require_readiness(self):
+        fixture = Fixture(self.db)
+        fixture.release_start.clear()
+        session = self.make_session(fixture)
+        session.start()
+        self.assertEqual(session.state, 'starting')
+        with self.assertRaises(RuntimeError):
+            session.submit('models')
+        with self.assertRaises(RuntimeError):
+            session.start()
+        fixture.release_start.set()
+        self.wait_state(session, 'ready')
+        with self.assertRaises(ValueError):
+            session.submit('interrupt')
+        session.submit('close').result(timeout=5)
+        self.assertTrue(session.join(5))
+
+    def test_pending_command_after_close_is_not_executed(self):
+        fixture = Fixture(self.db)
+        entered, release = Event(), Event()
+        self.addCleanup(release.set)
+        def blocking_models():
+            entered.set()
+            if not release.wait(5):
+                raise RuntimeError('test timeout')
+            return []
+        fixture.controller.client.available_models = blocking_models
+        session = self.make_session(fixture)
+        session.start()
+        self.wait_state(session, 'ready')
+        lookup = session.submit('models')
+        try:
+            self.assertTrue(entered.wait(5))
+            close = session.submit('close')
+            late = session.submit('enqueue', object())
+        finally:
+            release.set()
+        self.assertEqual(lookup.result(timeout=5), [])
+        close.result(timeout=5)
+        with self.assertRaises(RuntimeError):
+            late.result(timeout=5)
+        self.assertTrue(session.join(5))
+        self.assertEqual(fixture.rows, [])
+        self.assertNotIn('enqueue', [name for name, _ in fixture.calls])
+
+    def test_unknown_job_blocks_close(self):
+        fixture = Fixture(self.db)
+        fixture.rows.append({'id': 'uncertain', 'status': 'unknown'})
+        session = self.make_session(fixture)
+        session.start()
+        self.wait_state(session, 'ready')
+        with self.assertRaises(RuntimeError):
+            session.submit('close').result(timeout=5)
+        self.assertTrue(fixture.started.is_set())
+        self.assertNotIn('stop', [name for name, _ in fixture.calls])
+
+
+if __name__ == '__main__':
+    unittest.main()

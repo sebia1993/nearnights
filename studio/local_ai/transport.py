@@ -72,13 +72,19 @@ class JobWorker:
                 return
             self.transport.poll(active['client_id'], self.controller.on_message)
 
-    def run(self, stop):
+    def run(self, stop, *, before_run=None, before_tick=None):
         """Run on a background thread with a threading.Event; no Tk access."""
         if stop.is_set():
             return
         with WorkerLease(self.controller.store.db):
             try:
+                if before_run is not None:
+                    before_run()
                 while not stop.is_set():
+                    if before_tick is not None:
+                        before_tick()
+                    if stop.is_set():
+                        break
                     self.tick()
                     stop.wait(1)
             finally:

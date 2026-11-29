@@ -1,0 +1,147 @@
+"""Thread-safe command facade for a lease-owned Local AI session (no Tk access)."""
+from concurrent.futures import Future
+from queue import Empty, Full, Queue
+from threading import Event, Lock, Thread
+
+
+class LocalAISession:
+    """One session per explicit engine connection; callers poll futures on the UI thread.
+
+    Construction does not connect, launch or dispatch. All runtime and ledger
+    mutations occur on the worker thread under the ledger lease. The caller must
+    keep the session alive until close has completed; there is no forced stop.
+    """
+
+    _ARITY = {'models': 0, 'jobs': 0, 'enqueue': 1, 'cancel': 1, 'retry': 1, 'close': 0}
+    _TERMINAL = frozenset(('completed', 'failed', 'cancelled'))
+
+    def __init__(self, worker, runtime):
+        self._worker = worker
+        self._runtime = runtime
+        self._controller = worker.controller
+        self._lock = Lock()
+        self._stop = Event()
+        self._commands = Queue(maxsize=32)
+        self._thread = None
+        self._state = 'new'
+        self._error = None
+
+    @property
+    def state(self):
+        with self._lock:
+            return self._state
+
+    @property
+    def error(self):
+        with self._lock:
+            return self._error
+
+    @property
+    def events(self):
+        return self._controller.events
+
+    def start(self):
+        with self._lock:
+            if self._state != 'new':
+                raise RuntimeError('Create a new session to reconnect')
+            self._state = 'starting'
+            self._thread = Thread(target=self._run, name='NearNightsLocalAI', daemon=False)
+            try:
+                self._thread.start()
+            except BaseException:
+                self._state = 'failed'
+                self._thread = None
+                raise
+
+    def submit(self, action, *args):
+        """Enqueue a bounded, allowlisted command; never wait on the calling thread."""
+        if action not in self._ARITY or len(args) != self._ARITY[action]:
+            raise ValueError('Unsupported Local AI session command')
+        with self._lock:
+            if self._state != 'ready':
+                raise RuntimeError('Local AI session is not ready')
+            future = Future()
+            try:
+                self._commands.put_nowait((action, args, future))
+            except Full as exc:
+                raise RuntimeError('Local AI command queue is full') from exc
+            return future
+
+    def join(self, timeout=0):
+        """Nonblocking by default; GUI should poll rather than wait on Tk."""
+        thread = self._thread
+        if thread is None:
+            return True
+        thread.join(timeout)
+        return not thread.is_alive()
+
+    def _initialize(self):
+        self._runtime.start()
+        with self._lock:
+            self._state = 'ready'
+
+    def _run(self):
+        try:
+            self._worker.run(self._stop, before_run=self._initialize, before_tick=self._drain)
+        except Exception as exc:
+            # Never terminate an engine in an uncertain state or retry its jobs here.
+            with self._lock:
+                self._state = 'failed'
+                self._error = type(exc).__name__
+        finally:
+            with self._lock:
+                if self._state != 'failed':
+                    self._state = 'closed' if self._stop.is_set() else 'failed'
+            while True:
+                try:
+                    _, _, future = self._commands.get_nowait()
+                except Empty:
+                    break
+                if future.set_running_or_notify_cancel():
+                    future.set_exception(RuntimeError('Local AI session ended before command execution'))
+
+    def _drain(self):
+        # Limit command processing so HTTP reconciliation cannot be starved.
+        for _ in range(8):
+            try:
+                action, args, future = self._commands.get_nowait()
+            except Empty:
+                return
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                result = self._execute(action, args)
+            except Exception as exc:
+                future.set_exception(exc)
+            else:
+                future.set_result(result)
+            if self._stop.is_set():
+                return
+
+    def _execute(self, action, args):
+        controller = self._controller
+        if action == 'models':
+            return controller.client.available_models()
+        if action == 'jobs':
+            return controller.store.list_jobs()
+        if action == 'enqueue':
+            return controller.store.enqueue(*args)
+        if action == 'cancel':
+            return controller.cancel(*args)
+        if action == 'retry':
+            return controller.retry(*args)
+        # No close if a queued, running or unknown job may still require recovery.
+        if any(row['status'] not in self._TERMINAL for row in controller.store.list_jobs()):
+            raise RuntimeError('Finish or safely cancel unfinished jobs before closing')
+        with self._lock:
+            self._state = 'closing'
+        try:
+            if self._runtime.owns_process():
+                self._runtime.stop()
+        except Exception as exc:
+            with self._lock:
+                self._state = 'failed'
+                self._error = type(exc).__name__
+            raise
+        finally:
+            self._stop.set()
