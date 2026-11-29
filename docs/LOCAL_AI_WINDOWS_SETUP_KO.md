@@ -55,3 +55,18 @@ GitHub에서 전달받은 **검증 대상 정확한 40자리 후보 SHA**로 별
 | QA EXE 기동·기존 Blender 모드 | 실제 EXE 파일 SHA256, 정확한 후보 SHA, Windows 빌드, 기동 결과 | QA 후보 미제작 |
 
 GPU 또는 오프라인 검증을 CPU smoke/CI로 대체하지 않는다. 실제 검증이 없는 상태의 배포는 정책상 허용되는 QA 후보까지만 가능하며, 정식 지원/릴리스로 표시하지 않는다.
+
+
+## 5. 개발자용 Windows x64 QA 빌드 (배포 전 검증)
+
+이 절차는 **앱 단일 EXE 제작과 호스팅 CI의 실행 검증** 전용이다. 실제 RTX/CPU/오프라인/사용자 PC 검증 또는 배포 승인과는 다르다. 배포 파일이나 다운로드 링크가 아직 없는 상태에서 사용자에게 빌드를 요구하지 않는다.
+
+깨끗한 정확한 후보 SHA의 Windows AMD64 Python 3.12 가상환경에서 직접 빌드 의존성을 설치하고 소스 밖 기존 디렉터리를 지정한다. PyInstaller 6.11.1은 기존 B 빌드의 직접 버전으로 선택했으며 C 호환성은 신규 Windows CI로 확인해야 한다. 직접 의존성 핀은 전체 전이 의존성/라이선스 검증을 대신하지 않는다.
+
+    .\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r requirements-local-ai-build.txt
+    .\.venv\Scripts\python.exe -m studio --smoke-local-ai-resources
+    .\scripts\build-local-ai.ps1 -SourceSha $ExpectedSha -OutputParent $EvidenceRoot -PythonExe (Resolve-Path .\.venv\Scripts\python.exe).Path
+
+새 빌드 폴더의 dist에 NearNightsStudio-LocalAI.exe, CANDIDATE_SHA.txt, SHA256SUMS.txt, QA_BUILD.json이 생성된다. 실제 Windows PE32+ AMD64 헤더 및 파일 SHA256/크기를 관측하고 Git 상태를 전후 확인한다. 모델 파일, ComfyUI, PyTorch, Blender 실행 파일은 명시적 데이터 리소스에 포함하지 않는다. 원래 Blender 스크립트와 고정 SDXL JSON/런타임 잠금 참조 파일만 앱 리소스로 포함한다.
+
+CI의 QA 빌드는 전체 회귀 성공 후 명시적 후보 빌드 마커가 붙은 C 커밋 또는 C 수동 실행에서만 수행한다. 패키지 리소스 smoke와 GUI 시작 smoke는 외부 엔진에 접속하지 않는다. 공개 저장소 및 원본에 명시 라이선스가 없는 점과 C 재배포 조건을 별도 확인하기 전에는 EXE 아티팩트 업로드, GitHub Release 게시, 직접 링크 안내 또는 이메일 발송을 하지 않는다. 실제 모델 및 RTX/오프라인/Blender 렌더는 별도 게이트다.

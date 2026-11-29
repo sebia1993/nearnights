@@ -5,15 +5,46 @@ import sys
 from studio.core import Batch, Settings, png_dimensions
 
 
+def smoke_local_ai_resources():
+    """Source/frozen app resources only; never start or contact an AI engine."""
+    import json
+    from io import BytesIO
+    from PIL import Image
+    from websockets.sync.client import connect
+    from studio.core import SCRIPT, RUNNER
+    from studio.local_ai.workflow import TEMPLATE, GenerationRequest, build_workflow, validate_workflow
+
+    if not SCRIPT.is_file() or not RUNNER.is_file() or not callable(connect):
+        raise RuntimeError('Missing packaged application resource')
+    lock = json.loads((TEMPLATE.parent.parent / 'runtime.lock.json').read_text(encoding='utf-8'))
+    if lock.get('schema') != 1:
+        raise RuntimeError('Invalid runtime lock resource')
+    request = GenerationRequest('fixture', 'fixture', '', 'fixture.safetensors', width=512, height=512, steps=1)
+    workflow = build_workflow(request, '0'*32, 0)
+    if validate_workflow(workflow) != request.model_id:
+        raise RuntimeError('Packaged SDXL template validation failed')
+    stream = BytesIO()
+    Image.new('RGB', (1, 1)).save(stream, format='PNG')
+    stream.seek(0)
+    with Image.open(stream) as image:
+        image.load()
+        if image.format != 'PNG' or image.size != (1, 1):
+            raise RuntimeError('Packaged PNG codec validation failed')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--smoke-gui", action="store_true")
+    parser.add_argument("--smoke-local-ai-resources", action="store_true")
     parser.add_argument("--smoke-render", action="store_true")
     parser.add_argument("--blender")
     parser.add_argument("--output")
     parser.add_argument("--percent", type=int, default=25)
     parser.add_argument("--palette", default="cyan")
     args = parser.parse_args()
+    if args.smoke_local_ai_resources:
+        smoke_local_ai_resources()
+        return
     if args.smoke_render:
         if not args.blender or not args.output:
             parser.error("--blender and --output required")

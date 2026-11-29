@@ -1,0 +1,122 @@
+"""Build-only Windows x64 QA candidate; no runtime, model, or release publishing."""
+import hashlib
+from pathlib import Path
+import struct
+
+EXE_NAME = 'NearNightsStudio-LocalAI.exe'
+BUILD_VERSIONS = {'PyInstaller': '6.11.1', 'Pillow': '12.3.0', 'websockets': '16.0'}
+RESOURCES = (
+    ('blender/ai-chip/blender_blue_neon_ai_chip_v3.py', 'blender/ai-chip'),
+    ('studio/blender_runner.py', 'studio'),
+    ('studio/local_ai/workflows/sdxl-text-to-image.json', 'studio/local_ai/workflows'),
+    ('studio/local_ai/runtime.lock.json', 'studio/local_ai'),
+)
+
+
+def _local_directory(value):
+    path = Path(value).resolve(strict=True)
+    if not path.is_dir() or str(path.anchor).startswith(('\\\\', '//')):
+        raise ValueError('Select an existing local directory')
+    return path
+
+
+def build_command(root, run, python):
+    root, run = _local_directory(root), _local_directory(run)
+    python = Path(python).resolve(strict=True)
+    if not python.is_file() or run.is_relative_to(root) or any(run.iterdir()):
+        raise ValueError('Use a fresh build directory outside the source checkout')
+    for source, _ in RESOURCES + (('studio/__main__.py', ''),):
+        path = root / source
+        if not path.is_file() or path.resolve(strict=True) != path:
+            raise ValueError('Missing or redirected application resource: ' + source)
+    argv = [str(python), '-m', 'PyInstaller', '--noconfirm', '--clean',
+            '--onefile', '--windowed', '--name', EXE_NAME.removesuffix('.exe'),
+            '--paths', str(root), '--distpath', str(run / 'dist'),
+            '--workpath', str(run / 'work'), '--specpath', str(run / 'spec')]
+    for source, dest in RESOURCES:
+        argv.extend(('--add-data', f'{source}:{dest}'))
+    argv.extend(('--hidden-import', 'websockets.sync.client', 'studio/__main__.py'))
+    return argv
+
+
+def inspect_exe(path):
+    """Check PE32+ AMD64 header and hash bytes; not a signature or launch test."""
+    path = Path(path)
+    if path.name != EXE_NAME or path.is_symlink() or not path.is_file():
+        raise ValueError('Expected the named QA EXE')
+    before = path.stat()
+    with path.open('rb') as stream:
+        header = stream.read(64)
+        if len(header) != 64 or header[:2] != b'MZ':
+            raise ValueError('Not a Windows PE executable')
+        offset = struct.unpack_from('<I', header, 60)[0]
+        if not 64 <= offset <= before.st_size - 26:
+            raise ValueError('Invalid PE header offset')
+        stream.seek(offset)
+        pe = stream.read(26)
+        if (pe[:4] != b'PE\0\0' or struct.unpack_from('<H', pe, 4)[0] != 0x8664
+                or struct.unpack_from('<H', pe, 20)[0] < 112
+                or offset + 24 + struct.unpack_from('<H', pe, 20)[0] > before.st_size
+                or struct.unpack_from('<H', pe, 24)[0] != 0x20b):
+            raise ValueError('Expected an AMD64 PE32+ executable')
+        stream.seek(0)
+        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    after = path.stat()
+    fields = ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
+    if any(getattr(before, x) != getattr(after, x) for x in fields):
+        raise ValueError('Executable changed during inspection')
+    return {'filename': path.name, 'size_bytes': before.st_size, 'sha256': digest}
+
+
+def build_qa(source_sha, output_parent):
+    import importlib.metadata
+    import json
+    import platform
+    import subprocess
+    import sys
+    from tempfile import mkdtemp
+    from .source_evidence import source_evidence
+
+    if (sys.platform != 'win32' or struct.calcsize('P') != 8 or
+            platform.machine().upper() not in ('AMD64', 'X86_64') or sys.version_info[:2] != (3, 12)):
+        raise ValueError('Build requires Windows AMD64 Python 3.12')
+    versions = {name: importlib.metadata.version(name) for name in BUILD_VERSIONS}
+    if versions != BUILD_VERSIONS:
+        raise ValueError('Use the specified application/build dependency versions')
+    root = Path(__file__).resolve().parents[2]
+    before = source_evidence(root, source_sha)
+    parent = _local_directory(output_parent)
+    if parent.is_relative_to(root):
+        raise ValueError('Choose a build output parent outside the source checkout')
+    run = Path(mkdtemp(prefix='nearnights-local-ai-qa-', dir=parent))
+    subprocess.run(build_command(root, run, sys.executable), cwd=root, check=True, timeout=1800)
+    dist = run / 'dist'
+    exe = dist / EXE_NAME
+    if set(dist.iterdir()) != {exe}:
+        raise ValueError('Unexpected build outputs')
+    file = inspect_exe(exe)
+    after = source_evidence(root, source_sha)
+    if before != after:
+        raise ValueError('Source or host changed during build')
+    (dist / 'CANDIDATE_SHA.txt').write_text(source_sha + '\n', encoding='ascii')
+    (dist / 'SHA256SUMS.txt').write_text(f"{file['sha256']}  {EXE_NAME}\n", encoding='ascii')
+    (dist / 'QA_BUILD.json').write_text(json.dumps({
+        'schema': 1, 'status': 'qa_build_only', 'source': after, 'file': file,
+        'direct_dependency_versions': versions, 'gui_smoke_verified': False,
+        'actual_cpu_verified': False, 'actual_rtx_verified': False,
+        'offline_verified': False, 'release_verified': False,
+    }, indent=2, allow_nan=False) + '\n', encoding='utf-8')
+    return dist
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser(description='Build an app-only Windows x64 QA EXE; not a release.')
+    parser.add_argument('--source-sha', required=True)
+    parser.add_argument('--output-parent', type=Path, required=True)
+    args = parser.parse_args()
+    print(build_qa(args.source_sha, args.output_parent))
+
+
+if __name__ == '__main__':
+    main()

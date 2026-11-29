@@ -1,0 +1,2 @@
+-r requirements-local-ai.txt
+PyInstaller==6.11.1

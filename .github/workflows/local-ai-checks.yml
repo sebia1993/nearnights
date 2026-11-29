@@ -62,3 +62,47 @@ jobs:
       - name: Full regression suite
         if: always()
         run: python -m unittest discover -s tests -v
+
+  qa-build:
+    # Deliberate candidate-build marker, not every intermediate code push.
+    if: github.ref == 'refs/heads/feature/local-ai-generation' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[local-ai-qa-build]'))
+    needs: unit
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: "x64"
+      - name: Install pinned direct app and build dependencies
+        run: python -m pip install --only-binary=:all: -r requirements-local-ai-build.txt
+      - name: Source Local AI resource smoke (no engine)
+        run: python -m studio --smoke-local-ai-resources
+      - name: Build app-only Windows x64 EXE
+        id: build
+        shell: pwsh
+        run: |
+          & ./scripts/build-local-ai.ps1 -SourceSha '${{ github.sha }}' -OutputParent $env:RUNNER_TEMP
+          $dirs = @(Get-ChildItem -LiteralPath $env:RUNNER_TEMP -Directory -Filter 'nearnights-local-ai-qa-*')
+          if ($dirs.Count -ne 1) { throw 'Expected exactly one fresh QA build directory' }
+          "dist=$(Join-Path $dirs[0].FullName 'dist')" >> $env:GITHUB_OUTPUT
+      - name: Frozen resources, GUI launch, exact executable checksum
+        shell: pwsh
+        env:
+          QA_DIST: ${{ steps.build.outputs.dist }}
+        run: |
+          $exe = Join-Path $env:QA_DIST 'NearNightsStudio-LocalAI.exe'
+          $manifest = Get-Content -LiteralPath (Join-Path $env:QA_DIST 'QA_BUILD.json') -Raw | ConvertFrom-Json
+          if ($manifest.source.source_sha -ne $env:GITHUB_SHA -or $manifest.status -ne 'qa_build_only') { throw 'Wrong source evidence' }
+          if ((Get-Item -LiteralPath $exe).Length -ne $manifest.file.size_bytes) { throw 'Wrong EXE size' }
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $manifest.file.sha256) { throw 'Wrong EXE checksum' }
+          foreach ($flag in @('--smoke-local-ai-resources', '--smoke-gui')) {
+            $p = Start-Process -FilePath $exe -ArgumentList $flag -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "$flag failed: $($p.ExitCode)" }
+            Write-Output "$flag passed for candidate $env:GITHUB_SHA"
+          }
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $manifest.file.sha256) { throw 'EXE changed during smoke' }
+          Get-Content -LiteralPath (Join-Path $env:QA_DIST 'QA_BUILD.json')
+          Write-Output 'Hosted build and launch observations only. Actual CPU/RTX/offline/Blender render and physical Windows 11 checks remain pending.'
+          Write-Output 'No artifact upload or release until redistribution and C milestone distribution conditions are verified.'
