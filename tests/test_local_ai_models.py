@@ -1,6 +1,9 @@
 """Read-only local checkpoint inventory; fixture files are NOT real SDXL weights."""
 from hashlib import sha256
 import json
+import os
+from types import SimpleNamespace
+from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import unittest
@@ -88,6 +91,46 @@ class ModelInventoryTests(unittest.TestCase):
             verify_checkpoint(row, '0' * 64)
         with self.assertRaises(ValueError):
             verify_checkpoint(row, 'not-a-digest')
+
+    def test_stable_path_and_handle_metadata_disagreement_is_not_a_change(self):
+        # Simulate a platform where the path and descriptor timestamp representations differ.
+        real_fstat = os.fstat
+
+        def descriptor_stat(fd):
+            st = real_fstat(fd)
+            return SimpleNamespace(st_dev=st.st_dev, st_ino=st.st_ino, st_mode=st.st_mode,
+                                   st_size=st.st_size, st_mtime_ns=st.st_mtime_ns,
+                                   st_ctime_ns=st.st_ctime_ns + 100)
+
+        with patch('studio.local_ai.models.os.fstat', side_effect=descriptor_stat):
+            row = inventory(ClientFixture(['SDXL/base.safetensors']), self.config)[0]
+            proof = verify_checkpoint(row, sha256(self.raw).hexdigest())
+        self.assertEqual(proof.status, 'local_file_matched')
+
+    def test_descriptor_change_during_hash_is_rejected(self):
+        row = inventory(ClientFixture(['SDXL/base.safetensors']), self.config)[0]
+        real_fstat = os.fstat
+        calls = 0
+
+        def descriptor_stat(fd):
+            nonlocal calls
+            calls += 1
+            st = real_fstat(fd)
+            return SimpleNamespace(st_dev=st.st_dev, st_ino=st.st_ino, st_mode=st.st_mode,
+                                   st_size=st.st_size, st_mtime_ns=st.st_mtime_ns + (100 if calls > 1 else 0),
+                                   st_ctime_ns=st.st_ctime_ns)
+
+        with patch('studio.local_ai.models.os.fstat', side_effect=descriptor_stat):
+            with self.assertRaisesRegex(ValueError, 'changed during verification'):
+                verify_checkpoint(row, sha256(self.raw).hexdigest())
+
+    def test_same_size_replacement_requires_refresh_even_with_matching_hash(self):
+        row = inventory(ClientFixture(['SDXL/base.safetensors']), self.config)[0]
+        replacement = self.model.with_name('replacement.safetensors')
+        replacement.write_bytes(self.raw)
+        os.replace(replacement, self.model)
+        with self.assertRaisesRegex(ValueError, 'changed; refresh inventory'):
+            verify_checkpoint(row, sha256(self.raw).hexdigest())
 
     def test_invalid_safetensors_header_is_rejected_even_when_digest_matches(self):
         raw = b'not a safetensors file'

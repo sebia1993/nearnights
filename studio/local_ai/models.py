@@ -92,6 +92,32 @@ def _safe_file(path):
     return st
 
 
+def _descriptor_stat(stream):
+    st = os.fstat(stream.fileno())
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError('Checkpoint is not a regular file')
+    return st
+
+
+def _snapshot(path):
+    # Windows path and descriptor stat results can use different representations.
+    # Retain both full fingerprints and compare like with like, without relaxing
+    # the expected digest or the path identity and before/after checks.
+    path_stat = _safe_file(path)
+    path_fp = _fingerprint(path_stat)
+    with path.open('rb') as stream:
+        descriptor = _descriptor_stat(stream)
+        handle_fp = _fingerprint(descriptor)
+        if descriptor.st_size != path_stat.st_size or (os.name != 'nt' and
+                handle_fp[:2] != path_fp[:2]):
+            raise ValueError('Checkpoint changed during inventory')
+        if _fingerprint(_safe_file(path)) != path_fp:
+            raise ValueError('Checkpoint changed during inventory')
+    if _fingerprint(_safe_file(path)) != path_fp:
+        raise ValueError('Checkpoint changed during inventory')
+    return path_stat.st_size, (path_fp, handle_fp)
+
+
 def inventory(client, runtime_config, *, extra_roots=()) -> list[ModelInfo]:
     """List local file candidates for engine-advertised safe identifiers only."""
     roots = []
@@ -109,13 +135,13 @@ def inventory(client, runtime_config, *, extra_roots=()) -> list[ModelInfo]:
         for root in roots:
             path = root.joinpath(*parts)
             try:
-                st = _safe_file(path)
+                snapshot = _snapshot(path)
             except FileNotFoundError:
                 continue
             except (OSError, ValueError):
                 unsafe = True
                 continue
-            candidates[path] = st
+            candidates[path] = snapshot
         if unsafe:
             rows.append(ModelInfo(name, 'unsafe'))
         elif len(candidates) > 1:
@@ -123,8 +149,8 @@ def inventory(client, runtime_config, *, extra_roots=()) -> list[ModelInfo]:
         elif not candidates:
             rows.append(ModelInfo(name, 'missing'))
         else:
-            path, st = next(iter(candidates.items()))
-            rows.append(ModelInfo(name, 'local_candidate', path, st.st_size, _fingerprint(st)))
+            path, (size, fingerprint) = next(iter(candidates.items()))
+            rows.append(ModelInfo(name, 'local_candidate', path, size, fingerprint))
     return rows
 
 
@@ -180,12 +206,14 @@ def verify_checkpoint(info: ModelInfo, expected_sha256: str) -> ModelVerificatio
     if not isinstance(expected_sha256, str) or not re.fullmatch(r'[0-9a-fA-F]{64}', expected_sha256):
         raise ValueError('An expected SHA-256 from a trusted source is required')
     path = info.path
-    if _fingerprint(_safe_file(path)) != info.fingerprint:
+    path_fp, handle_fp = info.fingerprint
+    if _fingerprint(_safe_file(path)) != path_fp:
         raise ValueError('Checkpoint changed; refresh inventory')
     digest = sha256()
     with path.open('rb') as stream:
-        before = os.fstat(stream.fileno())
-        if _fingerprint(before) != info.fingerprint:
+        before = _descriptor_stat(stream)
+        if (_fingerprint(before) != handle_fp or
+                _fingerprint(_safe_file(path)) != path_fp):
             raise ValueError('Checkpoint changed; refresh inventory')
         prefix = stream.read(8)
         length = int.from_bytes(prefix, 'little')
@@ -199,9 +227,10 @@ def verify_checkpoint(info: ModelInfo, expected_sha256: str) -> ModelVerificatio
         digest.update(header)
         for block in iter(lambda: stream.read(1024 * 1024), b''):
             digest.update(block)
-        if _fingerprint(os.fstat(stream.fileno())) != info.fingerprint:
+        if (_fingerprint(_descriptor_stat(stream)) != handle_fp or
+                _fingerprint(_safe_file(path)) != path_fp):
             raise ValueError('Checkpoint changed during verification')
-    if _fingerprint(_safe_file(path)) != info.fingerprint:
+    if _fingerprint(_safe_file(path)) != path_fp:
         raise ValueError('Checkpoint changed during verification')
     actual = digest.hexdigest()
     if actual != expected_sha256.lower():
