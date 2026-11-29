@@ -47,12 +47,15 @@ class Studio(tk.Tk):
 
     def build(self):
         from .local_ai.setup_wizard import SetupWizard
+        from .local_ai.panel import LocalAIPanel
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True)
         frame = ttk.Frame(self.notebook, padding=16)
         self.notebook.add(frame, text="Blender")
         self.local_ai_setup = SetupWizard(self.notebook)
         self.notebook.add(self.local_ai_setup, text="Local AI 설정")
+        self.local_ai_panel = LocalAIPanel(self.notebook)
+        self.notebook.add(self.local_ai_panel, text="Local AI 생성")
         frame.columnconfigure(1, weight=1)
         frame.rowconfigure(5, weight=1)
         frame.rowconfigure(8, weight=0)
@@ -262,9 +265,16 @@ class Studio(tk.Tk):
             messagebox.showerror("열기 실패", str(exc))
 
     def close(self):
+        if self.closing:
+            return
+        if not self.local_ai_panel.can_exit():
+            self.notebook.select(self.local_ai_panel)
+            return
         if self.batch:
             if messagebox.askyesno("종료", "실행 중인 작업을 취소하고 종료할까요?"):
                 self.closing = True
+                self.local_ai_panel.exit_locked = True
+                self.local_ai_panel._buttons()
                 self.cancel()
         else:
             self.destroy()

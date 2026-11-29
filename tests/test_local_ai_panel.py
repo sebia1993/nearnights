@@ -1,0 +1,153 @@
+"""Real Tk widgets with an injected session, no model or engine launch."""
+from concurrent.futures import Future
+from queue import Queue
+from types import SimpleNamespace
+import tkinter as tk
+import unittest
+from unittest.mock import patch
+
+from studio.local_ai.panel import LocalAIPanel
+
+
+class SessionFixture:
+    def __init__(self):
+        self.state = 'ready'
+        self.error = None
+        self.events = Queue()
+        self.calls = []
+        self.pending = {}
+
+    def submit(self, action, *args):
+        self.calls.append((action, args))
+        future = Future()
+        self.pending[action] = future
+        return future
+
+    def join(self, timeout=0):
+        return self.state in ('closed', 'failed')
+
+
+class PanelTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tk.Tk()
+        self.addCleanup(self.root.destroy)
+        self.root.withdraw()
+        self.session = SessionFixture()
+        self.panel = LocalAIPanel(self.root, factory=lambda: self.session, auto_poll=False)
+        self.panel.session = self.session
+        self.panel.poll_once()
+        self.session.pending['models'].set_result(['base.safetensors'])
+        self.session.pending['jobs'].set_result([])
+        self.panel.poll_once()
+
+    def test_first_use_never_connects_implicitly(self):
+        panel = LocalAIPanel(self.root, factory=lambda: self.fail('Implicit launch'), auto_poll=False)
+        panel.poll_once()
+        self.assertIsNone(panel.session)
+        self.assertEqual(str(panel.generate_button['state']), 'disabled')
+        self.assertTrue(panel.can_exit())
+
+    def test_explicit_connect_runs_factory_off_tk_thread(self):
+        from threading import Event, get_ident
+        entered, release = Event(), Event()
+        worker_ids = []
+        def factory():
+            worker_ids.append(get_ident())
+            entered.set()
+            release.wait(2)
+            return self.session
+        panel = LocalAIPanel(self.root, factory=factory, auto_poll=False)
+        panel.connect()
+        try:
+            self.assertTrue(entered.wait(1))
+            self.assertNotEqual(worker_ids, [get_ident()])
+            self.assertFalse(panel.can_exit())
+            panel.connect()
+            self.assertEqual(len(worker_ids), 1)
+        finally:
+            release.set()
+        panel.launch.result(timeout=2)
+        panel.poll_once()
+        self.assertIs(panel.session, self.session)
+
+    def test_reconnect_discards_old_pending_commands(self):
+        self.session.state = 'failed'
+        old = Future()
+        self.panel.pending['enqueue'] = old
+        self.panel.connect()
+        self.panel.launch.result(timeout=2)
+        self.panel.poll_once()
+        self.assertNotIn('enqueue', self.panel.pending)
+
+    def test_model_selection_and_license_acknowledgment_required(self):
+        self.panel.original.insert('1.0', '원문')
+        with patch('studio.local_ai.panel.request_from_fields') as build:
+            self.panel.generate()
+            build.assert_not_called()
+        self.assertFalse(any(a == 'enqueue' for a, _ in self.session.calls))
+
+    def test_generation_preserves_prompts_and_submits_once_until_future_done(self):
+        self.panel.original.insert('1.0', ' 원문\n')
+        self.panel.effective.insert('1.0', 'edited English')
+        self.panel.vars['model_id'].set('base.safetensors')
+        self.panel.confirm_model.set(True)
+        request = object()
+        with patch('studio.local_ai.panel.request_from_fields', return_value=request) as build:
+            self.panel.generate()
+            self.panel.generate()
+        fields = build.call_args.args[0]
+        self.assertEqual(fields['prompt_original'], ' 원문\n')
+        self.assertEqual(fields['prompt_effective'], 'edited English')
+        self.assertEqual([x for x in self.session.calls if x[0] == 'enqueue'], [('enqueue', (request,))])
+        self.assertFalse(self.session.pending['enqueue'].done())
+
+    def test_queue_and_event_progress_are_job_specific(self):
+        job = dict(id='a', status='running', cancel_requested=False, request=SimpleNamespace(seed=7, steps=20))
+        self.panel.show_jobs([job, dict(job, id='b', status='completed')])
+        self.session.events.put(dict(job_id='foreign', step=20, steps=20))
+        self.session.events.put(dict(job_id='a', step=4, steps=20))
+        self.panel.poll_once()
+        self.assertEqual(self.panel.tree.item('a', 'values')[-1], '4/20')
+        self.assertEqual(self.panel.tree.item('b', 'values')[-1], '완료')
+        self.assertIn('1/2', self.panel.summary.get())
+
+    def test_cancel_and_retry_only_allowed_states(self):
+        job = dict(id='a', status='unknown', cancel_requested=False, request=SimpleNamespace(seed=7, steps=20))
+        self.panel.show_jobs([job, dict(job, id='b', status='failed')])
+        self.panel.tree.selection_set('a')
+        self.panel.retry()
+        self.assertFalse(any(a == 'retry' for a, _ in self.session.calls))
+        self.panel.cancel()
+        self.assertIn(('cancel', ('a',)), self.session.calls)
+        self.panel.tree.selection_set('b')
+        self.panel.retry()
+        self.assertIn(('retry', ('b',)), self.session.calls)
+
+    def test_close_waits_for_session_and_refusal_does_not_destroy(self):
+        self.assertFalse(self.panel.can_exit())
+        self.assertFalse(self.panel.can_exit())
+        self.assertEqual(sum(a == 'close' for a, _ in self.session.calls), 1)
+        self.session.pending['close'].set_exception(RuntimeError('unfinished'))
+        self.panel.poll_once()
+        self.assertIn('종료', self.panel.status.get())
+        self.assertTrue(self.panel.winfo_exists())
+        self.assertFalse(self.panel.can_exit())
+        self.session.pending['close'].set_result(None)
+        self.session.state = 'closed'
+        self.panel.poll_once()
+        self.assertTrue(self.panel.can_exit())
+
+    def test_generation_error_does_not_auto_retry(self):
+        self.panel.original.insert('1.0', 'test')
+        self.panel.vars['model_id'].set('base.safetensors')
+        self.panel.confirm_model.set(True)
+        with patch('studio.local_ai.panel.request_from_fields', return_value=object()):
+            self.panel.generate()
+        self.session.pending['enqueue'].set_exception(RuntimeError('uncertain'))
+        self.panel.poll_once()
+        self.assertEqual(sum(a == 'enqueue' for a, _ in self.session.calls), 1)
+        self.assertIn('실패', self.panel.status.get())
+
+
+if __name__ == '__main__':
+    unittest.main()

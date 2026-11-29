@@ -1,0 +1,274 @@
+"""Explicit Local AI session and generation controls; all Tk access on UI thread."""
+from concurrent.futures import Future
+from queue import Empty
+from threading import Thread
+import tkinter as tk
+from tkinter import ttk
+
+
+def create_session():
+    """Called on a background thread only after the user selects Connect."""
+    from .config import data_directory, load_runtime_config
+    from .runtime import RuntimeController
+    from .client import ComfyClient
+    from .jobs import JobStore
+    from .outputs import OutputStore
+    from .controller import JobController
+    from .transport import JobWorker, ProgressTransport
+    from .session import LocalAISession
+    config = load_runtime_config()
+    if config is None:
+        raise ValueError('Save Local AI settings first')
+    runtime = RuntimeController(config)
+    store = JobStore(data_directory() / 'jobs.db')
+    controller = JobController(ComfyClient(config.port), store, runtime, OutputStore(config.output))
+    session = LocalAISession(JobWorker(controller, ProgressTransport(config.port)), runtime)
+    session.start()
+    return session
+
+
+def request_from_fields(fields):
+    from .workflow import GenerationRequest, validate_request
+    values = dict(fields)
+    if not values['prompt_effective'].strip():
+        values['prompt_effective'] = values['prompt_original']
+    for key in ('width', 'height', 'steps', 'seed', 'count'):
+        values[key] = int(values[key])
+    values['cfg'] = float(values['cfg'])
+    return validate_request(GenerationRequest(**values))
+
+
+class LocalAIPanel(ttk.Frame):
+    def __init__(self, parent, *, factory=create_session, auto_poll=True):
+        super().__init__(parent, padding=12)
+        self.factory = factory
+        self.session = None
+        self.launch = None
+        self.pending = {}
+        self.models = []
+        self.jobs = {}
+        self.steps = {}
+        self.ticks = 0
+        self.ready_seen = False
+        self.exit_locked = False
+        self.status = tk.StringVar(self, '설정 저장 후 연결하세요. 자동 실행하지 않습니다.')
+        self.summary = tk.StringVar(self, '완료 0/0')
+        self.confirm_model = tk.BooleanVar(self, False)
+        self.vars = {k: tk.StringVar(self, v) for k, v in dict(model_id='', width='1024', height='1024', steps='20', cfg='7', seed='0', count='1').items()}
+        self._build()
+        self._buttons()
+        if auto_poll:
+            self.after(200, self._poll)
+
+    def _build(self):
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(6, weight=1)
+        bar = ttk.Frame(self)
+        bar.grid(row=0, column=0, sticky='ew')
+        self.connect_button = ttk.Button(bar, text='연결 / 시작', command=self.connect)
+        self.connect_button.pack(side='left')
+        self.close_button = ttk.Button(bar, text='연결 종료', command=self.disconnect)
+        self.close_button.pack(side='left', padx=6)
+        self.models_button = ttk.Button(bar, text='모델 새로고침', command=lambda: self.send('models'))
+        self.models_button.pack(side='left')
+        ttk.Label(self, textvariable=self.status, wraplength=720).grid(row=1, column=0, sticky='w', pady=4)
+        prompts = ttk.Frame(self)
+        prompts.grid(row=2, column=0, sticky='ew')
+        for col, (name, label) in enumerate((('original', '원문 프롬프트'), ('effective', '전달 프롬프트 (비우면 원문)'), ('negative', 'Negative prompt'))):
+            prompts.columnconfigure(col, weight=1)
+            ttk.Label(prompts, text=label).grid(row=0, column=col, sticky='w')
+            widget = tk.Text(prompts, height=3, width=20, wrap='word')
+            widget.grid(row=1, column=col, sticky='ew', padx=(0, 4))
+            setattr(self, name, widget)
+        options = ttk.Frame(self)
+        options.grid(row=3, column=0, sticky='ew', pady=4)
+        ttk.Label(options, text='SDXL 모델 (파일/호환성 미검증)').grid(row=0, column=0, sticky='w')
+        self.model_box = ttk.Combobox(options, textvariable=self.vars['model_id'], state='readonly')
+        self.model_box.grid(row=0, column=1, columnspan=5, sticky='ew')
+        self.model_box.bind('<<ComboboxSelected>>', lambda _: self.confirm_model.set(False))
+        for col, (key, label) in enumerate((('width', '너비'), ('height', '높이'), ('steps', 'Steps'), ('cfg', 'CFG'), ('seed', 'Seed'), ('count', '수량'))):
+            options.columnconfigure(col, weight=1)
+            ttk.Label(options, text=label).grid(row=1, column=col, sticky='w')
+            ttk.Entry(options, textvariable=self.vars[key], width=8).grid(row=2, column=col, sticky='ew', padx=(0, 4))
+        ttk.Checkbutton(self, text='선택 모델의 SDXL 호환성 및 사용권을 직접 확인했습니다.', variable=self.confirm_model).grid(row=4, column=0, sticky='w')
+        actions = ttk.Frame(self)
+        actions.grid(row=5, column=0, sticky='ew', pady=4)
+        self.generate_button = ttk.Button(actions, text='생성 등록', command=self.generate)
+        self.cancel_button = ttk.Button(actions, text='선택 취소 요청', command=self.cancel)
+        self.retry_button = ttk.Button(actions, text='실패/취소 재시도', command=self.retry)
+        for button in (self.generate_button, self.cancel_button, self.retry_button):
+            button.pack(side='left', padx=(0, 6))
+        table = ttk.Frame(self)
+        table.grid(row=6, column=0, sticky='nsew')
+        self.tree = ttk.Treeview(table, columns=('job', 'status', 'seed', 'progress'), show='headings', selectmode='browse', height=6)
+        for key, label, width in (('job', '작업 ID', 110), ('status', '상태', 170), ('seed', 'Seed', 150), ('progress', '확인 진행률', 120)):
+            self.tree.heading(key, text=label)
+            self.tree.column(key, width=width)
+        scroll = ttk.Scrollbar(table, orient='vertical', command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right', fill='y')
+        self.tree.pack(fill='both', expand=True)
+        self.tree.bind('<<TreeviewSelect>>', lambda _: self._buttons())
+        ttk.Label(self, textvariable=self.summary).grid(row=7, column=0, sticky='w')
+
+    def connect(self):
+        if self.exit_locked or self.launch is not None or (self.session is not None and not self.session.join()):
+            return
+        self.session = None
+        self.pending.clear()
+        self.ready_seen = False
+        self.models, self.jobs, self.steps = [], {}, {}
+        self.model_box.configure(values=[])
+        self.vars['model_id'].set('')
+        self.confirm_model.set(False)
+        self.show_jobs([])
+        self.launch = Future()
+        future = self.launch
+        def start():
+            try:
+                future.set_result(self.factory())
+            except Exception as exc:
+                future.set_exception(exc)
+        try:
+            Thread(target=start, name='NearNightsConnect', daemon=False).start()
+        except RuntimeError:
+            self.launch = None
+            self.status.set('연결 스레드 시작 실패')
+        else:
+            self.status.set('로컬 세션 연결 준비 중…')
+        self._buttons()
+
+    def send(self, action, *args):
+        if not self.session or self.session.state != 'ready' or action in self.pending or 'close' in self.pending:
+            return
+        try:
+            self.pending[action] = self.session.submit(action, *args)
+        except (RuntimeError, ValueError):
+            self.status.set('명령 접수 실패 · 세션 상태 확인')
+        self._buttons()
+
+    def generate(self):
+        if 'enqueue' in self.pending or not self.session or self.session.state != 'ready' or 'close' in self.pending:
+            return
+        fields = {k: v.get() for k, v in self.vars.items()}
+        if fields['model_id'] not in self.models or not self.confirm_model.get():
+            self.status.set('모델 선택 및 호환성/사용권 확인이 필요합니다.')
+            return
+        for key, widget in (('prompt_original', self.original), ('prompt_effective', self.effective), ('negative', self.negative)):
+            fields[key] = widget.get('1.0', 'end-1c')
+        try:
+            request = request_from_fields(fields)
+        except (ValueError, TypeError):
+            self.status.set('생성 설정 오류 · 프롬프트, 해상도, Steps, CFG, Seed, 수량을 확인하세요.')
+            return
+        self.send('enqueue', request)
+
+    def selected(self):
+        selection = self.tree.selection()
+        return self.jobs.get(selection[0]) if selection else None
+
+    def cancel(self):
+        row = self.selected()
+        if row and row['status'] in ('queued', 'unknown', 'submitted', 'running') and not row['cancel_requested']:
+            self.send('cancel', row['id'])
+
+    def retry(self):
+        row = self.selected()
+        if row and row['status'] in ('failed', 'cancelled'):
+            self.send('retry', row['id'])
+
+    def disconnect(self):
+        self.send('close')
+
+    def can_exit(self):
+        if self.launch is not None:
+            self.status.set('연결 준비 중에는 종료할 수 없습니다.')
+            return False
+        if self.session is None or self.session.join():
+            return True
+        self.disconnect()
+        return False
+
+    def _buttons(self):
+        ready = self.session is not None and self.session.state == 'ready' and 'close' not in self.pending and not self.exit_locked
+        connectable = self.launch is None and (self.session is None or self.session.join()) and not self.exit_locked
+        row = self.selected()
+        for button, enabled in ((self.connect_button, connectable), (self.close_button, ready), (self.models_button, ready and 'models' not in self.pending), (self.generate_button, ready and bool(self.models) and 'enqueue' not in self.pending), (self.cancel_button, ready and row and row['status'] in ('queued', 'unknown', 'submitted', 'running') and not row['cancel_requested'] and 'cancel' not in self.pending), (self.retry_button, ready and row and row['status'] in ('failed', 'cancelled') and 'retry' not in self.pending)):
+            button.configure(state='normal' if enabled else 'disabled')
+
+    def show_jobs(self, rows):
+        self.jobs = {row['id']: row for row in rows}
+        self.steps = {key: value for key, value in self.steps.items() if key in self.jobs and self.jobs[key]['status'] in ('submitted', 'running')}
+        for key in self.tree.get_children():
+            if key not in self.jobs:
+                self.tree.delete(key)
+        for key, row in self.jobs.items():
+            progress = '완료' if row['status'] == 'completed' else self.steps.get(key, '—')
+            state = row['status'] + (' / 취소 요청' if row['cancel_requested'] else '')
+            values = (key[:12], state, row['request'].seed, progress)
+            if self.tree.exists(key):
+                self.tree.item(key, values=values)
+            else:
+                self.tree.insert('', 'end', iid=key, values=values)
+        self.summary.set(f"완료 {sum(r['status'] == 'completed' for r in rows)}/{len(rows)} · 누적 작업 기준")
+        self._buttons()
+
+    def poll_once(self):
+        if self.launch is not None and self.launch.done():
+            future, self.launch = self.launch, None
+            try:
+                self.session = future.result()
+            except Exception:
+                self.status.set('연결 준비 실패 · 저장 설정, 설치, 출력 경로를 확인하세요.')
+        session = self.session
+        if session is None:
+            self._buttons()
+            return
+        for action, future in list(self.pending.items()):
+            if not future.done():
+                continue
+            del self.pending[action]
+            try:
+                result = future.result()
+            except Exception:
+                self.status.set('종료 거부 · 미완료 작업 또는 엔진 상태를 확인하세요.' if action == 'close' else '명령 실패 · 작업 상태 확인 (자동 재시도 없음)')
+                continue
+            if action == 'models':
+                self.models = list(result)
+                self.model_box.configure(values=self.models)
+                self.confirm_model.set(False)
+                if self.vars['model_id'].get() not in self.models:
+                    self.vars['model_id'].set('')
+                self.status.set('모델 목록 조회 완료 · 실제 호환성 및 로딩 미검증' if self.models else '모델 없음 · SDXL 설치 경로를 확인하세요.')
+            elif action == 'jobs':
+                self.show_jobs(result)
+            elif action == 'close':
+                self.status.set('연결 종료 요청 완료')
+            else:
+                self.status.set('명령 접수 완료 · 작업 상태를 확인하세요.')
+        for _ in range(64):
+            try:
+                event = session.events.get_nowait()
+            except Empty:
+                break
+            row = self.jobs.get(event.get('job_id'))
+            if row and row['status'] in ('submitted', 'running') and type(event.get('step')) is int and event.get('steps') == row['request'].steps and 0 <= event['step'] <= event['steps']:
+                self.steps[row['id']] = f"{event['step']}/{event['steps']}"
+                self.tree.set(row['id'], 'progress', self.steps[row['id']])
+        if session.state == 'ready':
+            if not self.ready_seen:
+                self.ready_seen = True
+                self.send('models')
+                self.send('jobs')
+            elif self.ticks % 5 == 0:
+                self.send('jobs')
+        elif session.state == 'failed':
+            self.status.set('세션 실패 · 엔진/저장 경로/작업 DB를 확인하세요. 자동 재실행하지 않습니다.')
+        elif session.state == 'closed':
+            self.status.set('연결 종료 · 다시 연결하려면 설정을 확인하세요.')
+        self.ticks += 1
+        self._buttons()
+
+    def _poll(self):
+        self.poll_once()
+        self.after(200, self._poll)

@@ -47,6 +47,8 @@ jobs:
         run: python -m unittest discover -s tests -p test_local_ai_transport.py -v
       - name: Local AI first-use GUI tests
         run: python -m unittest discover -s tests -p test_local_ai_ui.py -v
+      - name: Local AI generation panel tests
+        run: python -m unittest discover -s tests -p test_local_ai_panel.py -v
       - name: Combined application startup smoke
         run: python -m studio --smoke-gui
       - name: Local AI worker ownership tests
