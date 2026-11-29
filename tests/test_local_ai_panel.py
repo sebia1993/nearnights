@@ -148,6 +148,37 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(sum(a == 'enqueue' for a, _ in self.session.calls), 1)
         self.assertIn('실패', self.panel.status.get())
 
+    def test_completed_selection_controls_and_stale_preview(self):
+        job = dict(id='a', status='completed', cancel_requested=False, request=SimpleNamespace(seed=7, steps=20))
+        self.panel.show_jobs([job, dict(job, id='b', status='running')])
+        self.panel.tree.selection_set('a')
+        self.panel._buttons()
+        self.assertEqual(str(self.panel.preview_button['state']), 'normal')
+        self.panel.preview()
+        self.assertIn(('preview', ('a',)), self.session.calls)
+        self.panel.tree.selection_set('b')
+        self.session.pending['preview'].set_result(SimpleNamespace(job_id='a'))
+        with patch('studio.local_ai.results.show_preview') as show:
+            self.panel.poll_once()
+            show.assert_not_called()
+        self.assertEqual(str(self.panel.export_button['state']), 'disabled')
+
+    def test_export_requires_explicit_destination_and_does_not_retry(self):
+        job = dict(id='a', status='completed', cancel_requested=False, request=SimpleNamespace(seed=7, steps=20))
+        self.panel.show_jobs([job])
+        self.panel.tree.selection_set('a')
+        with patch('studio.local_ai.panel.filedialog.asksaveasfilename', return_value=''):
+            self.panel.export()
+        self.assertFalse(any(a == 'export' for a, _ in self.session.calls))
+        with patch('studio.local_ai.panel.filedialog.asksaveasfilename', return_value='chosen.png'):
+            self.panel.export()
+            self.panel.export()
+        self.assertEqual([x for x in self.session.calls if x[0] == 'export'], [('export', ('a', 'chosen.png'))])
+        self.session.pending['export'].set_exception(FileExistsError('exists'))
+        self.panel.poll_once()
+        self.assertIn('실패', self.panel.status.get())
+        self.assertEqual(sum(a == 'export' for a, _ in self.session.calls), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

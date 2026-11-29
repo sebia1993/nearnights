@@ -3,7 +3,7 @@ from concurrent.futures import Future
 from queue import Empty
 from threading import Thread
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, filedialog
 
 
 def create_session():
@@ -109,7 +109,13 @@ class LocalAIPanel(ttk.Frame):
         scroll.pack(side='right', fill='y')
         self.tree.pack(fill='both', expand=True)
         self.tree.bind('<<TreeviewSelect>>', lambda _: self._buttons())
-        ttk.Label(self, textvariable=self.summary).grid(row=7, column=0, sticky='w')
+        results = ttk.Frame(self)
+        results.grid(row=7, column=0, sticky='ew')
+        ttk.Label(results, textvariable=self.summary).pack(side='left')
+        self.preview_button = ttk.Button(results, text='선택 이미지 미리보기', command=self.preview)
+        self.export_button = ttk.Button(results, text='PNG/JPEG 내보내기', command=self.export)
+        self.export_button.pack(side='right')
+        self.preview_button.pack(side='right', padx=4)
 
     def connect(self):
         if self.exit_locked or self.launch is not None or (self.session is not None and not self.session.join()):
@@ -177,6 +183,23 @@ class LocalAIPanel(ttk.Frame):
         if row and row['status'] in ('failed', 'cancelled'):
             self.send('retry', row['id'])
 
+    def preview(self):
+        row = self.selected()
+        if row and row['status'] == 'completed':
+            self.send('preview', row['id'])
+
+    def export(self):
+        row = self.selected()
+        if not row or row['status'] != 'completed' or not self.session or self.session.state != 'ready' or 'export' in self.pending or 'close' in self.pending:
+            return
+        session = self.session
+        dest = filedialog.asksaveasfilename(parent=self, defaultextension='.png',
+                                           initialfile=row['id'] + '.png',
+                                           filetypes=[('PNG', '*.png'), ('JPEG', '*.jpg *.jpeg')])
+        # Dialogs run a nested Tk loop. Never export against a newly connected session.
+        if dest and self.session is session and not self.exit_locked:
+            self.send('export', row['id'], dest)
+
     def disconnect(self):
         self.send('close')
 
@@ -193,6 +216,9 @@ class LocalAIPanel(ttk.Frame):
         ready = self.session is not None and self.session.state == 'ready' and 'close' not in self.pending and not self.exit_locked
         connectable = self.launch is None and (self.session is None or self.session.join()) and not self.exit_locked
         row = self.selected()
+        completed = ready and row and row['status'] == 'completed'
+        self.preview_button.configure(state='normal' if completed and 'preview' not in self.pending else 'disabled')
+        self.export_button.configure(state='normal' if completed and 'export' not in self.pending else 'disabled')
         for button, enabled in ((self.connect_button, connectable), (self.close_button, ready), (self.models_button, ready and 'models' not in self.pending), (self.generate_button, ready and bool(self.models) and 'enqueue' not in self.pending), (self.cancel_button, ready and row and row['status'] in ('queued', 'unknown', 'submitted', 'running') and not row['cancel_requested'] and 'cancel' not in self.pending), (self.retry_button, ready and row and row['status'] in ('failed', 'cancelled') and 'retry' not in self.pending)):
             button.configure(state='normal' if enabled else 'disabled')
 
@@ -231,6 +257,9 @@ class LocalAIPanel(ttk.Frame):
             try:
                 result = future.result()
             except Exception:
+                if action in ('preview', 'export'):
+                    self.status.set('이미지 확인/내보내기 실패 · 파일, 경로 및 기존 파일 충돌 확인')
+                    continue
                 self.status.set('종료 거부 · 미완료 작업 또는 엔진 상태를 확인하세요.' if action == 'close' else '명령 실패 · 작업 상태 확인 (자동 재시도 없음)')
                 continue
             if action == 'models':
@@ -242,6 +271,18 @@ class LocalAIPanel(ttk.Frame):
                 self.status.set('모델 목록 조회 완료 · 실제 호환성 및 로딩 미검증' if self.models else '모델 없음 · SDXL 설치 경로를 확인하세요.')
             elif action == 'jobs':
                 self.show_jobs(result)
+            elif action == 'preview':
+                row = self.selected()
+                if row and row['id'] == result.job_id and row['status'] == 'completed':
+                    try:
+                        from .results import show_preview
+                        show_preview(self, result)
+                    except (ValueError, OSError, tk.TclError):
+                        self.status.set('미리보기 오류 · 이미지 상태 확인')
+                    else:
+                        self.status.set('검증된 저장 이미지 미리보기')
+            elif action == 'export':
+                self.status.set('이미지 내보내기 완료 · 원본 유지')
             elif action == 'close':
                 self.status.set('연결 종료 요청 완료')
             else:

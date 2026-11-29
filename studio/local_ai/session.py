@@ -14,7 +14,7 @@ class LocalAISession:
     keep the session alive until close has completed; there is no forced stop.
     """
 
-    _ARITY = {'models': 0, 'jobs': 0, 'enqueue': 1, 'cancel': 1, 'retry': 1, 'close': 0}
+    _ARITY = {'models': 0, 'jobs': 0, 'enqueue': 1, 'cancel': 1, 'retry': 1, 'preview': 1, 'export': 2, 'close': 0}
     _TERMINAL = frozenset(('completed', 'failed', 'cancelled'))
 
     def __init__(self, worker, runtime):
@@ -148,6 +148,12 @@ class LocalAISession:
             return controller.cancel(*args)
         if action == 'retry':
             return controller.retry(*args)
+        if action == 'preview':
+            from .results import preview_result
+            return preview_result(controller.store, controller.output_store, *args)
+        if action == 'export':
+            from .results import export_result
+            return export_result(controller.store, controller.output_store, *args)
         # No close if a queued, running or unknown job may still require recovery.
         if any(row['status'] not in self._TERMINAL for row in controller.store.list_jobs()):
             raise RuntimeError('Finish or safely cancel unfinished jobs before closing')
