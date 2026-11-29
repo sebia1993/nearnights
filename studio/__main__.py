@@ -113,5 +113,30 @@ def main():
     app.mainloop()
 
 
+def run_entrypoint():
+    # A windowed PyInstaller executable has no console; an uncaught exception
+    # can open a blocking bootloader dialog instead of failing CI promptly.
+    # Only fixed diagnostic smoke modes get this non-interactive error path.
+    if not getattr(sys, "frozen", False) or not any(
+            flag in sys.argv[1:] for flag in ("--smoke-render", "--smoke-prompt")):
+        main()
+        return
+    try:
+        main()
+    except Exception:
+        import traceback
+        detail = traceback.format_exc()
+        try:
+            index = sys.argv.index("--output")
+            output = Path(sys.argv[index + 1])
+            output.mkdir(parents=True, exist_ok=True)
+            (output / "smoke-error.txt").write_text(detail, encoding="utf-8")
+        except (OSError, ValueError, IndexError):
+            pass
+        if sys.stderr is not None:
+            sys.stderr.write(detail)
+        raise SystemExit(1)
+
+
 if __name__ == "__main__":
-    main()
+    run_entrypoint()

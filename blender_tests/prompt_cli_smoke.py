@@ -13,10 +13,18 @@ def main():
     reopen = Path(__file__).with_name("reopen_smoke.py").resolve()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        result = subprocess.run(executable + ["--smoke-prompt", "--blender", blender,
-                                "--output", str(root)], capture_output=True, text=True, timeout=1200)
-        if result.returncode:
-            raise RuntimeError(result.stdout + result.stderr)
+        try:
+            result = subprocess.run(executable + ["--smoke-prompt", "--blender", blender,
+                                    "--output", str(root)], capture_output=True, text=True, timeout=1200)
+            if result.returncode:
+                raise RuntimeError(result.stdout + result.stderr)
+        except (RuntimeError, subprocess.TimeoutExpired):
+            # Capture actual Blender/bootloader diagnostics before temp cleanup.
+            for path in sorted(root.rglob("*")):
+                if path.is_file() and (path.name in ("smoke-error.txt", "manifest.json") or path.suffix == ".log"):
+                    print("Diagnostic:", path.name, flush=True)
+                    print(path.read_text(encoding="utf-8", errors="replace")[-12000:], flush=True)
+            raise
         jobs = [j for p in root.glob("nearnights_*/manifest.json")
                 for j in json.loads(p.read_text(encoding="utf-8"))]
         assert len(jobs) == 3, jobs

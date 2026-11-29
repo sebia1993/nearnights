@@ -58,6 +58,11 @@ jobs:
           $expected = ($line -split '\s+')[0]
           if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
           Expand-Archive $file -DestinationPath blender-test
+      - name: Frozen smoke error reporting contract
+        shell: pwsh
+        run: |
+          python -c "import subprocess,pathlib; p=pathlib.Path('smoke-invalid'); r=subprocess.run(['dist/NearNightsStudio.exe','--smoke-render','--blender',str(p/'missing.exe'),'--output',str(p)],timeout=90); assert r.returncode != 0 and (p/'smoke-error.txt').is_file(); print((p/'smoke-error.txt').read_text(encoding='utf-8'))"
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen smoke error reporting failed' }
       - name: Actual frozen manual CPU render
         shell: pwsh
         run: |
@@ -66,6 +71,18 @@ jobs:
           $output = Join-Path $PWD 'smoke-windows'
           python -c "import subprocess,sys; subprocess.run(['dist/NearNightsStudio.exe','--smoke-render','--blender',sys.argv[1],'--output',sys.argv[2]],check=True,timeout=1200)" "$blender" "$output"
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$output/smoke-ok.txt")) { throw 'Frozen manual render failed' }
+      - name: Report frozen manual smoke diagnostics
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($dir in @('smoke-invalid','smoke-windows')) {
+            if (Test-Path $dir) {
+              Get-ChildItem $dir -Recurse -File | Where-Object { $_.Name -eq 'smoke-error.txt' -or $_.Name -eq 'manifest.json' -or $_.Extension -eq '.log' } | ForEach-Object {
+                Write-Host "Diagnostic: $($_.Name)"
+                Get-Content -LiteralPath $_.FullName -Tail 100
+              }
+            } else { Write-Host "Diagnostic directory absent: $dir" }
+          }
       - name: Actual frozen prompt CPU renders and blend reopen
         shell: pwsh
         run: |
