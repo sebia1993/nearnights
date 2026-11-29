@@ -32,6 +32,8 @@ jobs:
         run: python -m unittest discover -s tests -p test_local_ai_client.py -v
       - name: Durable Local AI queue tests
         run: python -m unittest discover -s tests -p test_local_ai_jobs.py -v
+      - name: Local AI execution controller tests
+        run: python -m unittest discover -s tests -p test_local_ai_controller.py -v
       - name: Full regression suite
         if: always()
         run: python -m unittest discover -s tests -v

@@ -1,0 +1,186 @@
+"""Drive one durable job per tick; reconcile engine evidence before any retry."""
+from dataclasses import asdict
+from queue import Queue
+from threading import RLock
+
+from .client import EngineError, SubmissionUnknown, prompt_uuid
+from .events import parse_progress
+from .jobs import ACTIVE
+from .workflow import build_workflow
+
+
+def matching_prompt(entry, job):
+    try:
+        if not isinstance(entry, (list, tuple)) or len(entry) < 4:
+            return None
+        pid = prompt_uuid(entry[1])
+        if job['prompt_id'] not in (None, pid):
+            return None
+        if entry[3]['client_id'] != job['client_id']:
+            return None
+        req = job['request']
+        if entry[2] != build_workflow(req, job['id'], req.seed):
+            return None
+        return pid
+    except (ValueError, TypeError, KeyError, IndexError):
+        return None
+
+
+class JobController:
+    def __init__(self, client, store, runtime, output_store):
+        self.client = client
+        self.store = store
+        self.runtime = runtime
+        self.output_store = output_store
+        self.events = Queue(maxsize=512)
+        self._lock = RLock()
+        self._delete_requested = set()
+
+    def _emit(self, job_id, **extra):
+        from queue import Full, Empty
+        job = self.store.get(job_id)
+        event = {'job_id': job_id, 'status': job['status'], 'cancel_requested': job['cancel_requested'], **extra}
+        try:
+            self.events.put_nowait(event)
+        except Full:
+            try:
+                self.events.get_nowait()
+            except Empty:
+                pass
+            try:
+                self.events.put_nowait(event)
+            except Full:
+                pass
+
+    def _active(self):
+        return next((j for j in self.store.list_jobs() if j['status'] in ACTIVE), None)
+
+    def run_pending(self):
+        """One non-UI-thread tick. Schedule additional ticks until queue drains."""
+        with self._lock:
+            if self._active() is not None:
+                self.reconcile()
+                return
+            job = self.store.claim_next()
+            if job is None:
+                return
+            jid = job['id']
+            if self.store.get(jid)['cancel_requested']:
+                self.store.confirm_cancelled(jid)
+            else:
+                try:
+                    req = job['request']
+                    pid = self.client.submit(build_workflow(req, jid, req.seed), job['client_id'])
+                except SubmissionUnknown:
+                    self.store.mark_unknown(jid, 'Submission uncertain; reconcile before retry')
+                except EngineError:
+                    self.store.mark_failed(jid, 'Engine rejected request or preflight failed')
+                else:
+                    self.store.bind_prompt(jid, pid)
+            self._emit(jid)
+
+    def cancel(self, job_id):
+        self.store.request_cancel(job_id)
+        self._emit(job_id)
+
+    def retry(self, job_id):
+        new_id = self.store.retry(job_id)
+        self._emit(new_id)
+        return new_id
+
+    def on_message(self, message):
+        job = self._active()
+        if not job or not job['prompt_id'] or job['status'] not in ('submitted', 'running'):
+            return
+        progress = parse_progress(message, job['prompt_id'])
+        if progress and progress[1] == job['request'].steps:
+            self._emit(job['id'], step=progress[0], steps=progress[1])
+
+    def reconcile(self):
+        with self._lock:
+            job = self._active()
+            if job is None:
+                return
+            jid = job['id']
+            try:
+                queue = self.client.queue()
+                history = (self.client.history(job['prompt_id']) if job['prompt_id']
+                           else self.client.history_recent())
+            except EngineError:
+                self.store.mark_unknown(jid, 'Engine connection lost; awaiting reconciliation')
+                self._emit(jid)
+                return
+            found = {}
+            for state, entries in (('pending', queue['queue_pending']), ('running', queue['queue_running'])):
+                for entry in entries:
+                    pid = matching_prompt(entry, job)
+                    if pid:
+                        found[pid] = (state, None)
+            for pid, record in history.items():
+                if isinstance(record, dict) and matching_prompt(record.get('prompt'), job) == pid:
+                    found[pid] = ('history', record)
+            if len(found) != 1:
+                self.store.mark_unknown(jid, 'No unique matching engine record; do not resubmit')
+                self._emit(jid)
+                return
+            pid, (state, record) = next(iter(found.items()))
+            if job['status'] == 'unknown':
+                self.store.bind_prompt(jid, pid)
+            job = self.store.get(jid)
+            if state == 'running':
+                self.store.mark_running(jid)
+                # No global interrupt: even a managed process requires pinned, targeted cancellation proof.
+            elif state == 'pending':
+                if job['cancel_requested'] and pid not in self._delete_requested:
+                    self._delete_requested.add(pid)
+                    try:
+                        self.client.delete_pending(pid)
+                    except EngineError:
+                        self.store.mark_unknown(jid, 'Queue deletion outcome uncertain')
+            else:
+                self._finish(job, record)
+                if self.store.get(jid)['status'] not in ACTIVE:
+                    self._delete_requested.discard(pid)
+            self._emit(jid)
+
+    def _finish(self, job, record):
+        jid = job['id']
+        status = record.get('status')
+        if not isinstance(status, dict):
+            self.store.mark_unknown(jid, 'Missing terminal engine evidence')
+            return
+        success = status.get('status_str') == 'success' and status.get('completed') is True
+        failed = status.get('status_str') == 'error' and status.get('completed') is False
+        if not success and not failed:
+            self.store.mark_unknown(jid, 'Missing terminal engine evidence')
+            return
+        if self.store.get(jid)['cancel_requested']:
+            self.store.confirm_cancelled(jid)
+            return
+        if failed:
+            self.store.mark_failed(jid, 'Engine reported unsuccessful execution')
+            return
+        try:
+            images = record['outputs']['7']['images']
+            if not isinstance(images, list) or len(images) != 1:
+                raise ValueError('Expected one image')
+            ref = images[0]
+            if ref['subfolder'].replace('\\', '/') != 'nearnights/' + jid or ref['type'] != 'output':
+                raise ValueError('Wrong output namespace')
+            png = self.client.fetch_image(ref)
+            metadata = {'job_id': jid, 'batch_id': job['batch_id'], 'prompt_id': job['prompt_id'],
+                        'request': asdict(job['request']), 'created_at': job['created_at']}
+            path = self.output_store.save(jid, png, metadata)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            self.store.mark_failed(jid, 'Invalid or unexpected image output')
+            return
+        except (OSError, EngineError):
+            self.store.mark_unknown(jid, 'Output retrieval or storage failed; recover without regeneration')
+            return
+        try:
+            self.store.mark_completed(jid, str(path))
+        except ValueError:
+            if self.store.get(jid)['cancel_requested']:
+                self.store.confirm_cancelled(jid)
+            else:
+                raise

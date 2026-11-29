@@ -1,0 +1,187 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import uuid
+
+from studio.local_ai.client import SubmissionUnknown, EngineError
+from studio.local_ai.jobs import JobStore
+from studio.local_ai.controller import JobController
+from studio.local_ai.workflow import GenerationRequest, build_workflow
+from studio.local_ai.events import parse_progress
+
+
+class Engine:
+    def __init__(self):
+        self.posts = []
+        self.pending = []
+        self.running = []
+        self.finished = {}
+        self.deletes = []
+        self.lose_response = False
+        self.offline = False
+        self.reject = False
+
+    def submit(self, workflow, client_id):
+        self.posts.append(workflow)
+        if self.reject:
+            raise EngineError('rejected')
+        prompt = str(uuid.uuid4())
+        self.pending.append([0, prompt, workflow, {'client_id': client_id}, ['7']])
+        if self.lose_response:
+            raise SubmissionUnknown('response lost')
+        return prompt
+
+    def queue(self):
+        if self.offline:
+            raise EngineError('offline')
+        return {'queue_pending': list(self.pending), 'queue_running': list(self.running)}
+
+    def history(self, prompt_id):
+        return {prompt_id: self.finished[prompt_id]} if prompt_id in self.finished else {}
+
+    def history_recent(self):
+        return dict(self.finished)
+
+    def delete_pending(self, prompt_id):
+        self.deletes.append(prompt_id)
+        self.pending = [p for p in self.pending if p[1] != prompt_id]
+
+    def fetch_image(self, ref):
+        return b'fixture-only image bytes'
+
+    def finish(self, *, foreign_output=False, failed=False):
+        entry = self.running.pop(0) if self.running else self.pending.pop(0)
+        prefix = entry[2]['7']['inputs']['filename_prefix']
+        folder = prefix.rsplit('/', 1)[0] if not foreign_output else 'nearnights/' + uuid.uuid4().hex
+        self.finished[entry[1]] = {'prompt': entry, 'status': {'status_str': 'error' if failed else 'success', 'completed': not failed}, 'outputs': {'7': {'images': [{'filename': 'image_00001_.png', 'subfolder': folder, 'type': 'output'}]}}}
+
+
+class OutputFixture:
+    def __init__(self):
+        self.saved = []
+
+    def save(self, job_id, png, metadata):
+        self.saved.append((job_id, png, metadata))
+        return Path(job_id) / 'image.png'
+
+
+class ControllerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.db = Path(self.temp.name) / 'jobs.db'
+        self.store = JobStore(self.db)
+        self.engine = Engine()
+        self.output = OutputFixture()
+        self.ctrl = JobController(self.engine, self.store, None, self.output)
+        self.request = GenerationRequest('원문', 'chip', '', 'base.safetensors', 512, 512, 1, 7, 10, 4)
+
+    def test_four_serial_jobs_never_overlap(self):
+        ids = self.store.enqueue(self.request)
+        for index, job in enumerate(ids):
+            self.ctrl.run_pending()
+            self.ctrl.run_pending()
+            self.assertEqual(len(self.engine.posts), index + 1)
+            self.assertEqual(len(self.engine.pending), 1)
+            self.engine.running.append(self.engine.pending.pop())
+            self.ctrl.reconcile()
+            self.assertEqual(self.store.get(job)['status'], 'running')
+            self.engine.finish()
+            self.ctrl.reconcile()
+            self.assertEqual(self.store.get(job)['status'], 'completed')
+        self.assertEqual([x['5']['inputs']['seed'] for x in self.engine.posts], [10, 11, 12, 13])
+        self.assertEqual([x[0] for x in self.output.saved], ids)
+        self.assertEqual(self.output.saved[0][2]['request']['prompt_original'], '원문')
+
+    def test_lost_response_reconciles_after_restart_without_duplicate(self):
+        job = self.store.enqueue(self.request)[0]
+        self.engine.lose_response = True
+        self.ctrl.run_pending()
+        self.assertEqual(self.store.get(job)['status'], 'unknown')
+        self.engine.finish()
+        reopened = JobController(self.engine, JobStore(self.db), None, self.output)
+        reopened.reconcile()
+        self.assertEqual(self.store.get(job)['status'], 'completed')
+        self.assertEqual(len(self.engine.posts), 1)
+
+    def test_foreign_identity_not_adopted_or_deleted(self):
+        job = self.store.enqueue(self.request)[0]
+        self.engine.lose_response = True
+        self.ctrl.run_pending()
+        self.engine.pending[0][3]['client_id'] = str(uuid.uuid4())
+        self.ctrl.cancel(job)
+        self.ctrl.run_pending()
+        self.assertEqual(self.store.get(job)['status'], 'unknown')
+        self.assertEqual(self.engine.deletes, [])
+        self.assertEqual(len(self.engine.posts), 1)
+
+    def test_shared_running_cancel_waits_for_terminal_without_interrupt(self):
+        job = self.store.enqueue(self.request)[0]
+        self.ctrl.run_pending()
+        self.engine.running.append(self.engine.pending.pop())
+        self.ctrl.cancel(job)
+        self.ctrl.reconcile()
+        self.assertEqual(self.store.get(job)['status'], 'running')
+        self.assertEqual(self.engine.deletes, [])
+        self.engine.finish()
+        self.ctrl.reconcile()
+        self.assertEqual(self.store.get(job)['status'], 'cancelled')
+        self.assertEqual(self.output.saved, [])
+
+    def test_pending_delete_is_prompt_specific_but_absence_not_proof(self):
+        job = self.store.enqueue(self.request)[0]
+        self.ctrl.run_pending()
+        prompt = self.store.get(job)['prompt_id']
+        foreign = [1, str(uuid.uuid4()), {}, {'client_id': 'foreign'}, ['7']]
+        self.engine.pending.append(foreign)
+        self.ctrl.cancel(job)
+        self.ctrl.reconcile()
+        self.ctrl.reconcile()
+        self.assertEqual(self.engine.deletes, [prompt])
+        self.assertEqual(self.engine.pending, [foreign])
+        self.assertEqual(self.store.get(job)['status'], 'unknown')
+        with self.assertRaises(ValueError):
+            self.ctrl.retry(job)
+
+    def test_lost_connection_keeps_known_prompt_and_recovers(self):
+        job = self.store.enqueue(self.request)[0]
+        self.ctrl.run_pending()
+        prompt = self.store.get(job)['prompt_id']
+        self.engine.offline = True
+        self.ctrl.reconcile()
+        self.assertEqual(self.store.get(job)['status'], 'unknown')
+        self.assertEqual(self.store.get(job)['prompt_id'], prompt)
+        self.engine.offline = False
+        self.engine.finish()
+        self.ctrl.reconcile()
+        self.assertEqual(self.store.get(job)['status'], 'completed')
+        self.assertEqual(len(self.engine.posts), 1)
+
+    def test_output_namespace_and_definite_rejection(self):
+        job = self.store.enqueue(self.request)[0]
+        self.ctrl.run_pending()
+        self.engine.finish(foreign_output=True)
+        self.ctrl.reconcile()
+        self.assertEqual(self.store.get(job)['status'], 'failed')
+        self.assertEqual(self.output.saved, [])
+        retry = self.ctrl.retry(job)
+        self.assertNotEqual(job, retry)
+        self.assertEqual(self.store.get(retry)['request'], self.store.get(job)['request'])
+        self.engine.reject = True
+        self.ctrl.run_pending()
+        self.assertEqual(self.store.list_jobs()[1]['status'], 'failed')
+
+    def test_progress_events_filter_prompt_and_validate_counts(self):
+        pid = str(uuid.uuid4())
+        data = {'type': 'progress', 'data': {'prompt_id': pid, 'node': '5', 'value': 4, 'max': 20}}
+        self.assertEqual(parse_progress(json.dumps(data), pid), (4, 20))
+        self.assertIsNone(parse_progress(json.dumps(data), str(uuid.uuid4())))
+        data['data']['value'] = 21
+        self.assertIsNone(parse_progress(json.dumps(data), pid))
+        self.assertIsNone(parse_progress('bad json', pid))
+        self.assertIsNone(parse_progress(b'preview bytes', pid))
+
+
+if __name__ == '__main__':
+    unittest.main()

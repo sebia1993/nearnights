@@ -42,7 +42,7 @@ class ComfyClient:
         self.port = port
         self.timeout = timeout
 
-    def _request(self, method, path, payload=None, *, image=False, submitting=False):
+    def _request(self, method, path, payload=None, *, image=False, submitting=False, empty_ok=False):
         body = None if payload is None else json.dumps(payload, ensure_ascii=False, allow_nan=False).encode('utf-8')
         headers = {'Accept': 'image/png' if image else 'application/json'}
         if body is not None:
@@ -63,6 +63,8 @@ class ComfyClient:
                 if not raw.startswith(b'\x89PNG\r\n\x1a\n'):
                     raise ValueError('Expected PNG data')
                 return raw
+            if empty_ok and not raw:
+                return {}
             data = json.loads(raw)
             if not isinstance(data, dict):
                 raise ValueError('Expected JSON object')
@@ -104,6 +106,12 @@ class ComfyClient:
 
     def history(self, prompt_id: str) -> dict:
         return self._request('GET', '/history/' + prompt_uuid(prompt_id))
+
+    def history_recent(self) -> dict:
+        return self._request('GET', '/history?max_items=100')
+
+    def delete_pending(self, prompt_id: str) -> None:
+        self._request('POST', '/queue', {'delete': [prompt_uuid(prompt_id)]}, empty_ok=True)
 
     def queue(self) -> dict:
         data = self._request('GET', '/queue')

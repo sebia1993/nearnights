@@ -36,6 +36,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.mode == 'missing_node':
                 del nodes['KSampler']
             self.reply(200, nodes)
+        elif path.path == '/history':
+            self.server.history_query = parse_qs(path.query)
+            self.reply(200, {})
         elif path.path.startswith('/history/'):
             self.reply(200, {})
         elif path.path == '/queue':
@@ -48,7 +51,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.server.posts.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
-        if self.server.mode == 'reject':
+        if self.path == '/queue':
+            self.reply(200, b'')
+        elif self.server.mode == 'reject':
             self.reply(400, {'error': {'message': 'invalid input'}})
         elif self.server.mode == 'ambiguous':
             self.reply(500, {'error': 'maybe accepted'})
@@ -84,6 +89,15 @@ class ClientTests(unittest.TestCase):
         ref = {'filename': 'image_00001_.png', 'subfolder': f'nearnights/{self.job}', 'type': 'output'}
         self.assertTrue(self.client.fetch_image(ref).startswith(b'\x89PNG'))
         self.assertEqual(self.server.image_query['subfolder'], [ref['subfolder']])
+
+    def test_recent_history_and_prompt_specific_queue_delete(self):
+        self.assertEqual(self.client.history_recent(), {})
+        self.assertEqual(self.server.history_query, {'max_items': ['100']})
+        self.client.delete_pending(self.server.prompt_id)
+        self.assertEqual(self.server.posts, [{'delete': [self.server.prompt_id]}])
+        with self.assertRaises(ValueError):
+            self.client.delete_pending('../foreign')
+        self.assertEqual(len(self.server.posts), 1)
 
     def test_never_follow_redirect_or_malformed_json(self):
         for mode in ('redirect', 'malformed'):
