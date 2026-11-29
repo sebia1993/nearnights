@@ -1,0 +1,121 @@
+"""Read-only local checkpoint inventory; fixture files are NOT real SDXL weights."""
+from hashlib import sha256
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from studio.local_ai.config import RuntimeConfig
+from studio.local_ai.models import inventory, verify_checkpoint, write_extra_model_paths
+
+
+def checkpoint_bytes():
+    header = json.dumps({'tensor': {'dtype': 'F32', 'shape': [1], 'data_offsets': [0, 4]}}).encode('utf-8')
+    return len(header).to_bytes(8, 'little') + header + b'\x00' * 4
+
+
+class ClientFixture:
+    def __init__(self, names):
+        self.names = names
+
+    def object_info(self):
+        return {'CheckpointLoaderSimple': {'input': {'required': {'ckpt_name': [self.names]}}}}
+
+
+class ModelInventoryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.install = self.root / 'ComfyUI Portable'
+        python = self.install / 'python_embeded' / 'python.exe'
+        main = self.install / 'ComfyUI' / 'main.py'
+        for path in (python, main):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        self.checkpoints = main.parent / 'models' / 'checkpoints'
+        self.checkpoints.mkdir(parents=True)
+        self.external = self.root / '외장 모델'
+        self.external.mkdir()
+        self.output = self.root / 'output'
+        self.output.mkdir()
+        self.config = RuntimeConfig(self.install, 8188, 'CPU', True, self.output)
+        self.model = self.checkpoints / 'SDXL' / 'base.safetensors'
+        self.model.parent.mkdir()
+        self.raw = checkpoint_bytes()
+        self.model.write_bytes(self.raw)
+
+    def test_inventory_uses_engine_ids_and_explicit_local_roots(self):
+        ext = self.external / 'other.safetensors'
+        ext.write_bytes(self.raw)
+        client = ClientFixture(['SDXL\\base.safetensors', 'other.safetensors', 'missing.safetensors', '../bad.safetensors', 'bad.ckpt'])
+        rows = inventory(client, self.config, extra_roots=(self.external,))
+        self.assertEqual([m.model_id for m in rows], ['SDXL\\base.safetensors', 'other.safetensors', 'missing.safetensors'])
+        self.assertEqual((rows[0].status, rows[0].path), ('local_candidate', self.model))
+        self.assertEqual(rows[1].path, ext)
+        self.assertEqual((rows[2].status, rows[2].path), ('missing', None))
+        self.assertEqual(rows[0].size_bytes, len(self.raw))
+        self.assertEqual(self.model.read_bytes(), self.raw)
+
+    def test_duplicate_model_id_is_not_silently_resolved(self):
+        other = self.external / 'SDXL' / 'base.safetensors'
+        other.parent.mkdir()
+        other.write_bytes(self.raw)
+        row = inventory(ClientFixture(['SDXL/base.safetensors']), self.config, extra_roots=(self.external,))[0]
+        self.assertEqual((row.status, row.path), ('ambiguous', None))
+        with self.assertRaises(ValueError):
+            verify_checkpoint(row, sha256(self.raw).hexdigest())
+
+    def test_external_server_does_not_assume_managed_installation(self):
+        config = RuntimeConfig(self.install, 8188, 'CPU', False, self.output)
+        row = inventory(ClientFixture(['SDXL/base.safetensors']), config)[0]
+        self.assertEqual((row.status, row.path), ('missing', None))
+        row = inventory(ClientFixture(['SDXL/base.safetensors']), config, extra_roots=(self.checkpoints,))[0]
+        self.assertEqual(row.status, 'local_candidate')
+
+    def test_missing_explicit_root_is_not_recreated(self):
+        self.external.rmdir()
+        with self.assertRaises(ValueError):
+            inventory(ClientFixture(['base.safetensors']), self.config, extra_roots=(self.external,))
+        self.assertFalse(self.external.exists())
+
+    def test_streaming_digest_and_expected_checksum(self):
+        row = inventory(ClientFixture(['SDXL/base.safetensors']), self.config)[0]
+        proof = verify_checkpoint(row, sha256(self.raw).hexdigest())
+        self.assertEqual((proof.model_id, proof.sha256, proof.size_bytes), (row.model_id, sha256(self.raw).hexdigest(), len(self.raw)))
+        self.assertEqual(proof.status, 'local_file_matched')
+        with self.assertRaises(ValueError):
+            verify_checkpoint(row, '0' * 64)
+        with self.assertRaises(ValueError):
+            verify_checkpoint(row, 'not-a-digest')
+
+    def test_invalid_safetensors_header_is_rejected_even_when_digest_matches(self):
+        raw = b'not a safetensors file'
+        self.model.write_bytes(raw)
+        row = inventory(ClientFixture(['SDXL/base.safetensors']), self.config)[0]
+        with self.assertRaises(ValueError):
+            verify_checkpoint(row, sha256(raw).hexdigest())
+
+    def test_changed_file_after_inventory_requires_refresh(self):
+        row = inventory(ClientFixture(['SDXL/base.safetensors']), self.config)[0]
+        self.model.write_bytes(self.raw + b'x')
+        with self.assertRaises(ValueError):
+            verify_checkpoint(row, sha256(self.raw + b'x').hexdigest())
+
+    def test_extra_paths_new_config_only_preserves_existing_files(self):
+        dest = self.root / 'runtime' / 'nearnights-extra-model-paths.yaml'
+        dest.parent.mkdir()
+        original = self.install / 'ComfyUI' / 'extra_model_paths.yaml'
+        original.write_text('existing: keep', encoding='utf-8')
+        self.assertEqual(write_extra_model_paths(dest, self.external), dest)
+        data = json.loads(dest.read_text(encoding='utf-8'))
+        self.assertEqual(Path(data['nearnights']['base_path']), self.external)
+        self.assertEqual(data['nearnights']['checkpoints'], '.')
+        self.assertEqual(original.read_text(encoding='utf-8'), 'existing: keep')
+        with self.assertRaises(FileExistsError):
+            write_extra_model_paths(dest, self.checkpoints)
+        self.assertEqual(json.loads(dest.read_text(encoding='utf-8')), data)
+
+
+if __name__ == '__main__':
+    unittest.main()

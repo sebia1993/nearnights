@@ -172,6 +172,60 @@ class ControllerTests(unittest.TestCase):
         self.ctrl.run_pending()
         self.assertEqual(self.store.list_jobs()[1]['status'], 'failed')
 
+    def test_real_output_store_recovers_after_transient_write_failure(self):
+        from io import BytesIO
+        from unittest.mock import patch
+        from PIL import Image
+        from studio.local_ai.outputs import OutputStore
+        from studio.local_ai.gallery import gallery_entries
+
+        folder = Path(self.temp.name) / '한글 image output'
+        folder.mkdir()
+        output = OutputStore(folder)
+        controller = JobController(self.engine, self.store, None, output)
+        image = BytesIO()
+        Image.new('RGB', (512, 512), 'blue').save(image, format='PNG')
+        png = image.getvalue()
+        job = self.store.enqueue(self.request)[0]
+        controller.run_pending()
+        self.engine.finish()
+        with patch.object(self.engine, 'fetch_image', return_value=png), patch.object(output, 'save', side_effect=OSError('storage disconnected')):
+            controller.reconcile()
+        self.assertEqual(self.store.get(job)['status'], 'unknown')
+        self.assertEqual(list(folder.iterdir()), [])
+        self.assertEqual(len(self.engine.posts), 1)
+        reopened = JobController(self.engine, JobStore(self.db), None, OutputStore(folder))
+        with patch.object(self.engine, 'fetch_image', return_value=png):
+            reopened.reconcile()
+        row = self.store.get(job)
+        self.assertEqual(row['status'], 'completed')
+        self.assertEqual(len(self.engine.posts), 1)
+        path = Path(row['output_path'])
+        self.assertEqual(path.read_bytes(), png)
+        manifest, decoded = output.read(path)
+        self.assertEqual(decoded.size, (512, 512))
+        self.assertEqual(manifest['request']['model_id'], self.request.model_id)
+        self.assertEqual(manifest['request']['seed'], 10)
+        self.assertEqual(gallery_entries(self.store, output)[0].image, path)
+
+    def test_real_output_store_rejects_corrupt_engine_image(self):
+        from unittest.mock import patch
+        from studio.local_ai.outputs import OutputStore
+        from studio.local_ai.gallery import gallery_entries
+
+        folder = Path(self.temp.name) / 'output'
+        folder.mkdir()
+        output = OutputStore(folder)
+        controller = JobController(self.engine, self.store, None, output)
+        job = self.store.enqueue(self.request)[0]
+        controller.run_pending()
+        self.engine.finish()
+        with patch.object(self.engine, 'fetch_image', return_value=b'not a PNG'):
+            controller.reconcile()
+        self.assertEqual(self.store.get(job)['status'], 'failed')
+        self.assertEqual(gallery_entries(self.store, output), [])
+        self.assertEqual(list(folder.iterdir()), [])
+
     def test_progress_events_filter_prompt_and_validate_counts(self):
         pid = str(uuid.uuid4())
         data = {'type': 'progress', 'data': {'prompt_id': pid, 'node': '5', 'value': 4, 'max': 20}}

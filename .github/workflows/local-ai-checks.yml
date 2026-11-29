@@ -39,6 +39,8 @@ jobs:
         run: python -m unittest discover -s tests -p test_local_ai_controller.py -v
       - name: Local AI image storage tests
         run: python -m unittest discover -s tests -p test_local_ai_outputs.py -v
+      - name: Local AI model inventory tests
+        run: python -m unittest discover -s tests -p test_local_ai_models.py -v
       - name: Full regression suite
         if: always()
         run: python -m unittest discover -s tests -v
