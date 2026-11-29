@@ -7,10 +7,10 @@ import json
 import os
 from pathlib import Path
 import shutil
-import tempfile
 import zlib
 
 from PIL import Image
+from .storage_guard import DirectoryIdentity, StagedOutput
 from .client import MAX_IMAGE, prompt_uuid
 from .workflow import GenerationRequest, job_hex, validate_request
 
@@ -86,21 +86,13 @@ def _json_bytes(value):
     return raw
 
 
-def _write(path, raw):
-    with path.open('xb') as stream:
-        stream.write(raw)
-        stream.flush()
-        os.fsync(stream.fileno())
-
-
 class OutputStore:
     def __init__(self, root: Path):
         self.root = Path(root).expanduser().resolve()
-        self._check_root()
+        self._root_guard = DirectoryIdentity(self.root)
 
     def _check_root(self):
-        if not self.root.is_dir() or self.root.resolve() != self.root:
-            raise OSError('Output drive or folder is unavailable')
+        self._root_guard.check()
 
     def _folder(self, job_id):
         self._check_root()
@@ -127,7 +119,9 @@ class OutputStore:
         thumb = _bounded_read(folder / 'thumbnail.png', MAX_IMAGE)
         if sha256(thumb).hexdigest() != manifest.get('thumbnail_sha256'):
             raise ValueError('Thumbnail checksum mismatch')
-        return manifest, _decode_png(raw, expected)
+        decoded = _decode_png(raw, expected)
+        self._check_root()
+        return manifest, decoded
 
     def save(self, job_id: str, png: bytes, metadata: dict) -> Path:
         metadata, expected = _canonical_metadata(job_id, metadata)
@@ -146,23 +140,13 @@ class OutputStore:
         raw_meta = _json_bytes(manifest)
         if shutil.disk_usage(self.root).free < len(png)+len(thumb)+len(raw_meta)+65536:
             raise OSError('Insufficient disk space for image output')
-        stage = Path(tempfile.mkdtemp(prefix='.stage-', dir=self.root))
-        try:
-            _write(stage / 'image.png', png)
-            _write(stage / 'thumbnail.png', thumb)
-            _write(stage / 'manifest.json', raw_meta)
-            if self._folder(job_id).exists():
+        with StagedOutput(self._root_guard) as stage:
+            stage.write('image.png', png)
+            stage.write('thumbnail.png', thumb)
+            stage.write('manifest.json', raw_meta)
+            if self._folder(job_id).exists() or not stage.publish(folder):
                 return self._existing(folder, digest, metadata)
-            try:
-                os.rename(stage, folder)
-            except OSError:
-                if folder.exists():
-                    return self._existing(folder, digest, metadata)
-                raise
             return folder / 'image.png'
-        finally:
-            if stage.exists():
-                shutil.rmtree(stage)
 
     def _existing(self, folder, digest, metadata):
         path = folder / 'image.png'

@@ -103,6 +103,18 @@ class OutputTests(unittest.TestCase):
                 self.store.save(self.job, self.png, self.metadata)
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_same_path_replacement_is_not_used_for_save_or_read(self):
+        path = self.store.save(self.job, self.png, self.metadata)
+        original = self.root.with_name('original output')
+        self.root.rename(original)
+        self.root.mkdir()
+        with self.assertRaises(OSError):
+            self.store.read(path)
+        with self.assertRaises(OSError):
+            self.store.save(self.job, self.png, self.metadata)
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertEqual((original / self.job / 'image.png').read_bytes(), self.png)
+
     def test_existing_output_tampering_is_detected(self):
         path = self.store.save(self.job, self.png, self.metadata)
         path.write_bytes(png_bytes(color='red'))
