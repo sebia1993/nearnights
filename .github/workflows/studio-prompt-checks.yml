@@ -74,3 +74,6 @@ jobs:
       - name: Actual external Blender queue and full-size smoke
         run: |
           python blender_tests/queue_smoke.py "$PWD/blender-5.0.1-linux-x64/blender"
+      - name: Actual prompt CLI contract
+        run: |
+          python blender_tests/prompt_cli_smoke.py "$PWD/blender-5.0.1-linux-x64/blender"
