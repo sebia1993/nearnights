@@ -1,2 +1,9 @@
 -r requirements-local-ai.txt
 PyInstaller==6.11.1
+# Exact transitive versions observed in successful Windows QA CI 46329703911.
+altgraph==0.17.5
+packaging==26.4
+pefile==2023.2.7
+pyinstaller-hooks-contrib==2026.10
+pywin32-ctypes==0.2.3
+setuptools==84.2.1

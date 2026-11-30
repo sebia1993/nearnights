@@ -36,3 +36,21 @@
 runtime.lock.json은 실제 검증 전 null/미확정 상태를 유지한다. 모델이나 런타임을 동봉/자동 다운로드하지 않는다. 포크와 원본 GitHub metadata의 license는 null이며, v0.1.0의 기존 배포 승인 기록이 C 배포 범위를 자동으로 증명하지 않는다. C QA 공개 배포 권한과 라이선스 확인 전 Release Asset을 게시하지 않는다.
 
 사용자 절차: [LOCAL_AI_WINDOWS_SETUP_KO.md](LOCAL_AI_WINDOWS_SETUP_KO.md). 상세 개발 기록: [PROGRESS_LOCAL_AI.md](PROGRESS_LOCAL_AI.md).
+
+## Windows QA 빌드 의존성 기준선 — 2026-11-30 KST
+
+이전 실제 성공 QA job [141556912414](https://github.com/sebia1993/nearnights/actions/runs/46329703911/job/141556912414)의 pip 설치 로그에서 아래 정확한 버전을 확인했다. packaging은 설치 환경에 이미 존재했다. 기존 직접 의존성 3개 외에 전이/빌드 의존성 6개를 동일 버전으로 고정하고 QA 빌드 전후 메타데이터 및 버전을 비교한다.
+
+| 패키지 | 관측 버전 |
+|---|---|
+| Pillow | 12.3.0 |
+| websockets | 16.0 |
+| PyInstaller | 6.11.1 |
+| altgraph | 0.17.5 |
+| packaging | 26.4 |
+| pefile | 2023.2.7 |
+| pyinstaller-hooks-contrib | 2026.10 |
+| pywin32-ctypes | 0.2.3 |
+| setuptools | 84.2.1 |
+
+새 QA_BUILD.json의 build_dependency_metadata는 설치 패키지의 버전, 선언된 License-Expression 및 제한 길이의 License 메타데이터를 기록한다. 이는 실제 동봉 바이너리 구성, 라이선스 원문/고지 의무, 취약점 검사, 공급망 해시 또는 재배포 권한 증명이 아니다. dependency_license_review_complete 및 dependency_security_review_complete는 false를 유지한다. Windows에서 새 고정 목록 설치 및 실제 빌드는 아직 미실행. 포크/원본 license metadata null 재확인. 배포 조건 및 공식 runtime/model 실측 게이트 유지. 실제 검증은 사용자 담당.

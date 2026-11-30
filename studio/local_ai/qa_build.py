@@ -77,6 +77,7 @@ def build_qa(source_sha, output_parent):
     import sys
     from tempfile import mkdtemp
     from .source_evidence import source_evidence
+    from .build_dependencies import inspect_build_dependencies
 
     if (sys.platform != 'win32' or struct.calcsize('P') != 8 or
             platform.machine().upper() not in ('AMD64', 'X86_64') or sys.version_info[:2] != (3, 12)):
@@ -84,6 +85,7 @@ def build_qa(source_sha, output_parent):
     versions = {name: importlib.metadata.version(name) for name in BUILD_VERSIONS}
     if versions != BUILD_VERSIONS:
         raise ValueError('Use the specified application/build dependency versions')
+    dependency_evidence = inspect_build_dependencies()
     root = Path(__file__).resolve().parents[2]
     before = source_evidence(root, source_sha)
     parent = _local_directory(output_parent)
@@ -99,11 +101,16 @@ def build_qa(source_sha, output_parent):
     after = source_evidence(root, source_sha)
     if before != after:
         raise ValueError('Source or host changed during build')
+    if dependency_evidence != inspect_build_dependencies():
+        raise ValueError('Build dependency evidence changed during build')
     (dist / 'CANDIDATE_SHA.txt').write_text(source_sha + '\n', encoding='ascii')
     (dist / 'SHA256SUMS.txt').write_text(f"{file['sha256']}  {EXE_NAME}\n", encoding='ascii')
     (dist / 'QA_BUILD.json').write_text(json.dumps({
         'schema': 1, 'status': 'qa_build_only', 'source': after, 'file': file,
         'direct_dependency_versions': versions, 'gui_smoke_verified': False,
+        'build_dependency_metadata': dependency_evidence,
+        'dependency_license_review_complete': False,
+        'dependency_security_review_complete': False,
         'actual_cpu_verified': False, 'actual_rtx_verified': False,
         'offline_verified': False, 'release_verified': False,
     }, indent=2, allow_nan=False) + '\n', encoding='utf-8')
