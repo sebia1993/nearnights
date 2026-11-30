@@ -56,6 +56,13 @@ class Handler(BaseHTTPRequestHandler):
         self.server.posts.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
         if self.path == '/queue':
             self.reply(200, b'')
+        elif self.path == '/api/jobs/' + self.server.prompt_id + '/cancel':
+            if self.server.mode == 'bad_cancel':
+                self.reply(200, {'cancelled': 1})
+            elif self.server.mode == 'noop_cancel':
+                self.reply(200, {'cancelled': False})
+            else:
+                self.reply(200, {'cancelled': True})
         elif self.server.mode == 'duplicate_submit':
             self.reply(200, ('{"prompt_id":"'+self.server.prompt_id+'","prompt_id":"'+str(uuid.uuid4())+'"}').encode())
         elif self.server.mode == 'reject':
@@ -103,6 +110,17 @@ class ClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.client.delete_pending('../foreign')
         self.assertEqual(len(self.server.posts), 1)
+
+    def test_atomic_single_job_cancel_route_and_response_contract(self):
+        self.assertTrue(self.client.cancel_managed(self.server.prompt_id))
+        self.server.mode = 'noop_cancel'
+        self.assertFalse(self.client.cancel_managed(self.server.prompt_id))
+        self.server.mode = 'bad_cancel'
+        with self.assertRaises(EngineError):
+            self.client.cancel_managed(self.server.prompt_id)
+        with self.assertRaises(ValueError):
+            self.client.cancel_managed('../foreign')
+        self.assertEqual(self.server.posts, [{}, {}, {}])
 
     def test_never_follow_redirect_or_malformed_json(self):
         for mode in ('redirect', 'malformed'):

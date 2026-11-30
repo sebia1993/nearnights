@@ -129,6 +129,45 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.store.get(job)['status'], 'cancelled')
         self.assertEqual(self.output.saved, [])
 
+    def test_managed_running_cancel_ack_requires_terminal_history(self):
+        from unittest.mock import Mock
+        runtime = Mock(can_cancel_running=Mock(return_value=True))
+        self.engine.port = 8188
+        self.engine.cancel_managed = Mock(return_value=True)
+        self.ctrl.runtime = runtime
+        job = self.store.enqueue(self.request)[0]
+        self.ctrl.run_pending()
+        pid = self.store.get(job)['prompt_id']
+        self.engine.running.append(self.engine.pending.pop())
+        self.ctrl.cancel(job)
+        self.ctrl.reconcile()
+        self.ctrl.reconcile()
+        self.engine.cancel_managed.assert_called_once_with(pid)
+        self.assertEqual(self.store.get(job)['status'], 'running')
+        self.assertEqual(len(self.engine.posts), 1)
+        self.engine.finish(failed=True)
+        self.ctrl.reconcile()
+        self.assertEqual(self.store.get(job)['status'], 'cancelled')
+        self.assertEqual(self.output.saved, [])
+
+    def test_managed_cancel_lost_ack_keeps_unknown_and_no_second_request(self):
+        from unittest.mock import Mock
+        self.ctrl.runtime = Mock(can_cancel_running=Mock(return_value=True))
+        self.engine.port = 8188
+        self.engine.cancel_managed = Mock(side_effect=EngineError('lost ACK'))
+        job = self.store.enqueue(self.request)[0]
+        self.ctrl.run_pending()
+        self.engine.running.append(self.engine.pending.pop())
+        self.ctrl.cancel(job)
+        self.ctrl.reconcile()
+        self.assertEqual(self.store.get(job)['status'], 'unknown')
+        self.ctrl.reconcile()
+        self.engine.cancel_managed.assert_called_once()
+        self.assertEqual(len(self.engine.posts), 1)
+        self.engine.finish(failed=True)
+        self.ctrl.reconcile()
+        self.assertEqual(self.store.get(job)['status'], 'cancelled')
+
     def test_pending_delete_is_prompt_specific_but_absence_not_proof(self):
         job = self.store.enqueue(self.request)[0]
         self.ctrl.run_pending()

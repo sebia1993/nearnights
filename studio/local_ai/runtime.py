@@ -12,6 +12,8 @@ from .config import (HOST, RuntimeConfig, create_managed_model_paths, data_direc
                      runtime_command, validate_runtime)
 
 from .engine_json import decode_engine_object
+from .endpoint_owner import owns_loopback_listener
+from .managed_cancel import REVIEWED_VERSION, reviewed_sources_match
 
 REQUIRED_NODES = frozenset(("CheckpointLoaderSimple", "CLIPTextEncode",
                             "EmptyLatentImage", "KSampler", "VAEDecode", "SaveImage"))
@@ -25,6 +27,7 @@ class RuntimeController:
         self.data_dir = Path(data_dir) if data_dir is not None else data_directory()
         self._process = None
         self.log_path = None
+        self._cancel_source = None
 
     def _get_json(self, path):
         conn = HTTPConnection(HOST, self.config.port, timeout=3)
@@ -64,6 +67,31 @@ class RuntimeController:
     def owns_process(self) -> bool:
         return self._process is not None and self._process.poll() is None
 
+    def owns_endpoint(self) -> bool:
+        process = self._process
+        if not self.config.managed or process is None or process.poll() is not None:
+            return False
+        if not owns_loopback_listener(self.config.port, process.pid):
+            return False
+        return self._process is process and process.poll() is None
+
+    def can_cancel_running(self, client_port) -> bool:
+        # Only a reviewed candidate in the directly owned dedicated instance.
+        # This is a conservative QA capability, not runtime.lock verification.
+        source = self._cancel_source
+        if (type(client_port) is not int or client_port != self.config.port or
+                source is None or not self.owns_endpoint()):
+            return False
+        if not reviewed_sources_match(source):
+            return False
+        try:
+            stats = self.probe()
+            version = stats.get('system', {}).get('comfyui_version')
+        except (RuntimeError, AttributeError):
+            return False
+        return (version == REVIEWED_VERSION and self._cancel_source == source and
+                self.owns_endpoint())
+
     def _check_port(self):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             if sys.platform == "win32":
@@ -82,6 +110,8 @@ class RuntimeController:
         self._check_port()
         model_paths_file = create_managed_model_paths(self.config, self.data_dir)
         args = runtime_command(self.config, model_paths_file=model_paths_file)
+        source = Path(args[2]).parent
+        self._cancel_source = source if reviewed_sources_match(source) else None
         log_dir = self.data_dir / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
         self.log_path = log_dir / f"comfyui-{uuid.uuid4().hex}.log"
@@ -115,6 +145,7 @@ class RuntimeController:
             raise
 
     def _stop_owned(self):
+        self._cancel_source = None
         process = self._process
         if process is None:
             return

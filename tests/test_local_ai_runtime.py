@@ -121,6 +121,31 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             RuntimeController(self.config(managed=False)).probe()
 
+    def test_managed_cancel_requires_reviewed_source_version_and_owned_listener(self):
+        from unittest.mock import Mock
+        self.portable()
+        controller = RuntimeController(self.config())
+        proc = Mock(pid=123)
+        proc.poll.return_value = None
+        controller._process = proc
+        controller._cancel_source = self.root
+        stats = {"system": {"comfyui_version": "0.46.0"}}
+        with patch("studio.local_ai.runtime.owns_loopback_listener", return_value=True) as owner, patch("studio.local_ai.runtime.reviewed_sources_match", return_value=True) as source, patch.object(controller, "probe", return_value=stats) as probe:
+            self.assertTrue(controller.can_cancel_running(self.port))
+            owner.assert_called_with(self.port, 123)
+            self.assertFalse(controller.can_cancel_running(self.port + 1))
+            source.return_value = False
+            self.assertFalse(controller.can_cancel_running(self.port))
+            source.return_value = True
+            probe.return_value = {"system": {"comfyui_version": "other"}}
+            self.assertFalse(controller.can_cancel_running(self.port))
+            probe.return_value = stats
+            owner.side_effect = [True, False]
+            self.assertFalse(controller.can_cancel_running(self.port))
+        proc.poll.return_value = 1
+        self.assertFalse(controller.owns_endpoint())
+        self.assertFalse(RuntimeController(self.config(managed=False)).can_cancel_running(self.port))
+
     def test_owned_process_argv_and_restart(self):
         self.portable()
         with socket.socket() as sock:

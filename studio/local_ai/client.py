@@ -111,6 +111,13 @@ class ComfyClient:
     def delete_pending(self, prompt_id: str) -> None:
         self._request('POST', '/queue', {'delete': [prompt_uuid(prompt_id)]}, empty_ok=True)
 
+    def cancel_managed(self, prompt_id: str) -> bool:
+        """Official atomic single-job route; caller must prove managed capability."""
+        data = self._request('POST', '/api/jobs/' + prompt_uuid(prompt_id) + '/cancel', {})
+        if set(data) != {'cancelled'} or type(data['cancelled']) is not bool:
+            raise EngineError('Invalid managed cancellation acknowledgement')
+        return data['cancelled']
+
     def queue(self) -> dict:
         data = self._request('GET', '/queue')
         if not all(isinstance(data.get(key), list) for key in ('queue_running', 'queue_pending')):

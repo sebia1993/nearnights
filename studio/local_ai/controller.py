@@ -7,6 +7,7 @@ from .client import EngineError, SubmissionUnknown, prompt_uuid
 from .events import parse_progress
 from .jobs import ACTIVE
 from .reconciliation import collect_matches
+from .managed_cancel import request_running_cancel
 from .workflow import build_workflow
 
 
@@ -36,6 +37,7 @@ class JobController:
         self.events = Queue(maxsize=512)
         self._lock = RLock()
         self._delete_requested = set()
+        self._interrupt_requested = set()
 
     def _emit(self, job_id, **extra):
         from queue import Full, Empty
@@ -134,7 +136,12 @@ class JobController:
             job = self.store.get(jid)
             if state == 'running':
                 self.store.mark_running(jid)
-                # No global interrupt: even a managed process requires pinned, targeted cancellation proof.
+                if job['cancel_requested']:
+                    try:
+                        request_running_cancel(self.runtime, self.client, pid, self._interrupt_requested)
+                    except EngineError:
+                        self.store.mark_unknown(jid, 'Managed cancellation outcome uncertain; reconcile history')
+                # An ACK or no-op never proves terminal cancellation. No global interrupt.
             elif state == 'pending':
                 if job['cancel_requested'] and pid not in self._delete_requested:
                     self._delete_requested.add(pid)
@@ -146,6 +153,7 @@ class JobController:
                 self._finish(job, record)
                 if self.store.get(jid)['status'] not in ACTIVE:
                     self._delete_requested.discard(pid)
+                    self._interrupt_requested.discard(pid)
             self._emit(jid)
 
     def _finish(self, job, record):
