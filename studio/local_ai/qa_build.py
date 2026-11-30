@@ -33,9 +33,10 @@ def build_command(root, run, python):
             '--onefile', '--windowed', '--name', EXE_NAME.removesuffix('.exe'),
             '--paths', str(root), '--distpath', str(run / 'dist'),
             '--workpath', str(run / 'work'), '--specpath', str(run / 'spec')]
+    # PyInstaller resolves spec data relative to the generated spec directory.
     for source, dest in RESOURCES:
-        argv.extend(('--add-data', f'{source}:{dest}'))
-    argv.extend(('--hidden-import', 'websockets.sync.client', 'studio/__main__.py'))
+        argv.extend(('--add-data', f'{root / source}:{dest}'))
+    argv.extend(('--hidden-import', 'websockets.sync.client', str(root / 'studio/__main__.py')))
     return argv
 
 

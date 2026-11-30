@@ -29,10 +29,25 @@ class QABuildTests(unittest.TestCase):
         self.assertIn('--windowed', cmd)
         self.assertEqual(cmd[cmd.index('--name') + 1] + '.exe', EXE_NAME)
         data = [cmd[i+1] for i, x in enumerate(cmd) if x == '--add-data']
-        self.assertEqual(data, [f'{src}:{dst}' for src, dst in RESOURCES])
+        self.assertEqual(data, [f'{self.root / src}:{dst}' for src, dst in RESOURCES])
         self.assertEqual(len(data), 4)
         self.assertFalse(any('safetensors' in x or 'ComfyUI' in x for x in cmd))
-        self.assertEqual(cmd[-1], 'studio/__main__.py')
+        self.assertEqual(cmd[-1], str(self.root / 'studio/__main__.py'))
+
+    def test_resources_resolve_from_external_spec_directory(self):
+        cmd = build_command(self.root, self.run, self.python)
+        spec = Path(cmd[cmd.index('--specpath') + 1])
+        self.assertFalse(spec.is_relative_to(self.root))
+        data = [cmd[i+1] for i, arg in enumerate(cmd) if arg == '--add-data']
+        for value, (source, dest) in zip(data, RESOURCES, strict=True):
+            suffix = ':' + dest
+            self.assertTrue(value.endswith(suffix))
+            absolute = Path(value[:-len(suffix)])
+            self.assertTrue(absolute.is_absolute())
+            self.assertEqual(spec / absolute, self.root / source)
+            self.assertTrue((spec / absolute).is_file())
+        self.assertTrue(Path(cmd[-1]).is_absolute())
+        self.assertTrue((spec / cmd[-1]).is_file())
 
     def test_missing_template_rejected_before_build(self):
         (self.root / 'studio/local_ai/workflows/sdxl-text-to-image.json').unlink()
