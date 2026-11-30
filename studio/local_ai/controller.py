@@ -6,6 +6,7 @@ from threading import RLock
 from .client import EngineError, SubmissionUnknown, prompt_uuid
 from .events import parse_progress
 from .jobs import ACTIVE
+from .reconciliation import collect_matches
 from .workflow import build_workflow
 
 
@@ -111,16 +112,8 @@ class JobController:
                 self.store.mark_unknown(jid, 'Engine connection lost; awaiting reconciliation')
                 self._emit(jid)
                 return
-            found = {}
-            for state, entries in (('pending', queue['queue_pending']), ('running', queue['queue_running'])):
-                for entry in entries:
-                    pid = matching_prompt(entry, job)
-                    if pid:
-                        found[pid] = (state, None)
-            for pid, record in history.items():
-                if isinstance(record, dict) and matching_prompt(record.get('prompt'), job) == pid:
-                    found[pid] = ('history', record)
-            if len(found) != 1:
+            found = collect_matches(queue, history, job, matching_prompt)
+            if found is None or len(found) != 1:
                 self.store.mark_unknown(jid, 'No unique matching engine record; do not resubmit')
                 self._emit(jid)
                 return

@@ -226,6 +226,50 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(gallery_entries(self.store, output), [])
         self.assertEqual(list(folder.iterdir()), [])
 
+    def test_conflicting_prompt_identity_blocks_delete_and_dispatch(self):
+        from copy import deepcopy
+        job = self.store.enqueue(self.request)[0]
+        self.ctrl.run_pending()
+        conflicting = deepcopy(self.engine.pending[0])
+        conflicting[3]['client_id'] = str(uuid.uuid4())
+        self.engine.pending.append(conflicting)
+        self.ctrl.cancel(job)
+        self.ctrl.reconcile()
+        self.ctrl.run_pending()
+        self.assertEqual(self.store.get(job)['status'], 'unknown')
+        self.assertEqual(self.engine.deletes, [])
+        self.assertEqual(len(self.engine.posts), 1)
+        self.assertEqual(self.output.saved, [])
+
+    def test_conflicting_queue_history_identity_blocks_completion(self):
+        from copy import deepcopy
+        job = self.store.enqueue(self.request)[0]
+        self.ctrl.run_pending()
+        foreign = deepcopy(self.engine.pending[0])
+        foreign[3]['client_id'] = str(uuid.uuid4())
+        self.engine.finish()
+        self.engine.pending.append(foreign)
+        self.ctrl.reconcile()
+        self.assertEqual(self.store.get(job)['status'], 'unknown')
+        self.assertEqual(self.output.saved, [])
+        self.engine.pending.clear()
+        self.ctrl.reconcile()
+        self.assertEqual(self.store.get(job)['status'], 'completed')
+        self.assertEqual(len(self.engine.posts), 1)
+        self.assertEqual(len(self.output.saved), 1)
+
+    def test_matching_queue_history_overlap_recovers_without_repost(self):
+        from copy import deepcopy
+        job = self.store.enqueue(self.request)[0]
+        self.ctrl.run_pending()
+        previous = deepcopy(self.engine.pending[0])
+        self.engine.finish()
+        self.engine.running.append(previous)
+        self.ctrl.reconcile()
+        self.assertEqual(self.store.get(job)['status'], 'completed')
+        self.assertEqual(len(self.engine.posts), 1)
+        self.assertEqual(len(self.output.saved), 1)
+
     def test_progress_events_filter_prompt_and_validate_counts(self):
         pid = str(uuid.uuid4())
         data = {'type': 'progress', 'data': {'prompt_id': pid, 'node': '5', 'value': 4, 'max': 20}}
