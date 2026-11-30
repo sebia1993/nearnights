@@ -54,3 +54,56 @@ runtime.lock.json은 실제 검증 전 null/미확정 상태를 유지한다. �
 | setuptools | 84.2.1 |
 
 새 QA_BUILD.json의 build_dependency_metadata는 설치 패키지의 버전, 선언된 License-Expression 및 제한 길이의 License 메타데이터를 기록한다. 이는 실제 동봉 바이너리 구성, 라이선스 원문/고지 의무, 취약점 검사, 공급망 해시 또는 재배포 권한 증명이 아니다. dependency_license_review_complete 및 dependency_security_review_complete는 false를 유지한다. Windows에서 새 고정 목록 설치 및 실제 빌드는 아직 미실행. 포크/원본 license metadata null 재확인. 배포 조건 및 공식 runtime/model 실측 게이트 유지. 실제 검증은 사용자 담당.
+
+
+## 최신 호스팅 QA 검증 — 2026-12-01 KST
+| 항목 | 정확한 관측값 |
+|---|---|
+| 소스 후보 | `344fd5bf7afa590fcdeb0e42d299ebb70b79a2eb` |
+| CI | [46450750336](https://github.com/sebia1993/nearnights/actions/runs/46450750336) — success |
+| 전체 회귀 | 294/294, 41.491s, unit job 141960293657 |
+| 호스팅 환경 | Windows Server 2025 AMD64 10.0.26100, Python 3.12.10 |
+| EXE | NearNightsStudio-LocalAI.exe, 20,531,429 bytes |
+| SHA-256 | `c6d1d50d6dd2426e3f42d40fb2344d5d7e811a025d6a7fa5e223186f2eaa1d5c` |
+| 리소스 / GUI / SHA 불일치 | 모두 통과; 불일치 종료코드 3, 실행 전후 해시 일치 |
+| 빌드 의존성 | 고정 9개 버전 및 선언 메타데이터 관측 성공 |
+| 배포 | artifact 0개, C Release Asset 없음; 실제 다운로드 미검증 |
+
+이전 SHA의 음성 검사 정체는 위 정확한 호스팅 후보에서 해결 확인. 빌드 JSON의 gui_smoke_verified=false는 빌드 시점 관측이며 이후 호스팅 기동 로그와 구분한다. 물리 Windows 11, 엔진 추론 및 실제 배포는 미확인. 해당 호스팅 바이너리는 보존되지 않았으므로 권한이 충족되고 실제 배포 후보가 확정된 경우에만 새 빌드 및 전 검증을 수행한다.
+
+### 승인 명세·계획 대조 (동일 SHA)
+| 패키지 | 구현 점수 / 가중치 | 검증 점수 | 남은 조건 |
+|---|---:|---:|---|
+| 1 실행 환경 | 0/15 | 0/15 | runtime.lock.json 실제 버전·장치 고정; 실제 관리형 런타임 확인 |
+| 2 API/SDXL | 20/20 | 0/20 | 고정 템플릿, 범위, inventory, loopback HTTP/오류 처리는 구현 및 회귀 통과. 실제 CPU 생성 미실행 |
+| 3 영속 큐 | 0/20 | 0/20 | 안전한 관리형 실행 중 취소와 unknown 복구 완성; 실제 4장/취소 |
+| 4 출력/모델 | 0/15 | 0/15 | 일반 작업의 모델/런타임 관측 및 모델 사용권·호환성 정책 대조, 실제 외장 경로 검증 |
+| 5 GUI | 0/15 | 0/15 | 닫기/관리형 작업 취소 흐름 보완 및 실제 Windows 11/오프라인 사용자 흐름 |
+| 6 실제 검증/EXE | 0/15 | 0/15 | 호스팅 QA 통과, 의존성/재배포/실제 검증 및 다운로드 미완료 |
+
+전체 구현 20/100 (+20pp, 기존 소스 완료 기준의 재평가이며 신규 코드 작성량이 아님), 검증 0/100 (+0pp). Task 2의 API 구현 완료는 임의 safetensors의 SDXL 호환성, 실제 모델 로딩·생성을 인증하지 않는다. 실제 필수 검증은 유지한다.
+
+### 필수 수락 조건별 증거 (그룹 집계 2/12)
+| 승인 명세/계획 조건 | 담당 및 현재 상태 |
+|---|---|
+| 기존 B 및 C 전체 회귀/모의 계약 | 개발자, 위 정확한 CI 통과 |
+| 호스팅 x64 패키징/리소스/기동/해시 | 개발자, 위 정확한 CI 통과 |
+| 실제 공식 런타임·모델 버전/해시 및 장치 고정 | 사용자 관측 + 개발자 lock 확인, 대기 |
+| 실제 CPU 512px 1 step | 사용자 대기 |
+| 실제 RTX Windows 11 1024px 20 steps | 사용자 대기 |
+| 실제 4장 순차/seed/갤러리/재시도 | 사용자 대기 |
+| 관리형/공유 취소 및 재시작/unknown 복구 | 개발자 미완료 및 사용자 실제 시험 대기 |
+| 외장 드라이브/모델 로딩/경로/장애 복구 | 사용자 대기; 개발자 모의 검증 일부 |
+| 네트워크 차단 생성 및 로컬 정책 | 사용자 대기 |
+| 실제 Windows 11 최초 실행·종료/Blender 및 업데이트/복구 | 사용자 시험 및 개발자 복구 시험 미완료 |
+| 의존성 보안·라이선스/동봉 바이너리/재배포 범위 | 개발자 및 권리 확인 미완료 |
+| 정책 허용 QA/정식 자산 다운로드 및 무결성 | 미실행 |
+
+그룹 집계는 기존 승인 조건을 추적하기 위한 보조 지표로, 일부 하위 테스트 통과를 그룹 전체 통과로 표시하지 않는다. 실제 환경 검증 대기로 독립 개발을 중단하지 않는다.
+
+### 의존성 선언 메타데이터 및 보안 1차 확인
+정확한 QA_BUILD.json에서 확인한 값: Pillow 12.3.0 MIT-CMU; websockets 16.0 BSD-3-Clause; PyInstaller 6.11.1 GPLv2-or-later 및 배포 예외 선언; altgraph 0.17.5 MIT; packaging 26.4 Apache-2.0 OR BSD-2-Clause; pefile 2023.2.7 MIT; pyinstaller-hooks-contrib 2026.10 미기재; pywin32-ctypes 0.2.3 BSD-3-Clause; setuptools 84.2.1 MIT. 이는 선언 관측만으로, 라이선스 원문/고지 또는 동봉 DLL별 재배포 확인이 아니다.
+
+- [GHSA-9fxf-4qw3-ghmr](https://github.com/pyinstaller/pyinstaller/security/advisories/GHSA-9fxf-4qw3-ghmr): 2026-08-15 공개, PyInstaller <6.22.1 권한 상승 advisory. 현재 6.11.1은 영향 버전 범위이나 조건은 privileged executable (Windows UAC-enabled 등). 현재 qa_build.py argv에는 UAC elevation flag가 없으며 실제 앱에서의 악용 가능성은 아직 미확정. 관리자 권한 실행을 피하고 수정 버전의 공식 배포/호환성, 정확한 새 핀 및 회귀·EXE 재검증을 우선 검토한다.
+- [Pillow upstream advisories](https://github.com/python-pillow/Pillow/security/advisories): native libopenjp2 관련 GHSA-78g4-xqwv-q3g8 등 검토 필요. 상세 버전 범위 및 실제 동봉 DLL은 미확인. PNG 제한만으로 모든 native 취약점이 해소되었다고 판단하지 않는다.
+- OSV API DNS 해석 실패; 자동 전체 SCA 및 동봉 바이너리 인벤토리 미실행. 보안/라이선스 완료 플래그 false 유지. 포크/원본 GitHub license metadata null 재확인; 공개 재배포 권한은 입증되지 않음. 정식/QA 공개 게시 및 메일 없음.
