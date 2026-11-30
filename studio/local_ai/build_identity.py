@@ -5,6 +5,10 @@ import re
 IDENTITY_FILE = 'candidate-source.sha'
 
 
+class CandidateSourceMismatch(ValueError):
+    """A valid embedded SHA differs from the valid expected SHA."""
+
+
 def _sha(value):
     if not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{40}', value):
         raise ValueError('Expected a full lowercase source SHA')
@@ -30,5 +34,5 @@ def read_build_identity(directory, expected_sha=None):
     except OSError as exc:
         raise ValueError('Missing candidate identity resource') from exc
     if expected_sha is not None and actual != _sha(expected_sha):
-        raise ValueError('Candidate source SHA mismatch')
+        raise CandidateSourceMismatch('Candidate source SHA mismatch')
     return actual

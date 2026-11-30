@@ -52,7 +52,18 @@ def main():
     if args.expected_source_sha is not None and not args.smoke_local_ai_resources:
         parser.error('--expected-source-sha requires --smoke-local-ai-resources')
     if args.smoke_local_ai_resources:
-        smoke_local_ai_resources(args.expected_source_sha)
+        from studio.local_ai.build_identity import CandidateSourceMismatch
+        try:
+            smoke_local_ai_resources(args.expected_source_sha)
+        except Exception as exc:
+            # The windowed PyInstaller bootloader can display an unhandled
+            # exception dialog and block unattended CI. Exit explicitly.
+            code = 3 if isinstance(exc, CandidateSourceMismatch) else 1
+            try:
+                if sys.stderr is not None:
+                    print(f'Local AI resource smoke failed: {exc}', file=sys.stderr)
+            finally:
+                raise SystemExit(code) from None
         return
     if args.smoke_render:
         if not args.blender or not args.output:

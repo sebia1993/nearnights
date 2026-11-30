@@ -89,6 +89,7 @@ jobs:
           if ($dirs.Count -ne 1) { throw 'Expected exactly one fresh QA build directory' }
           "dist=$(Join-Path $dirs[0].FullName 'dist')" >> $env:GITHUB_OUTPUT
       - name: Frozen resources, GUI launch, exact executable checksum
+        timeout-minutes: 3
         shell: pwsh
         env:
           QA_DIST: ${{ steps.build.outputs.dist }}
@@ -107,7 +108,8 @@ jobs:
           }
           $wrongSha = if ($env:GITHUB_SHA -eq ('0' * 40)) { '1' * 40 } else { '0' * 40 }
           $negative = Start-Process -FilePath $exe -ArgumentList @('--smoke-local-ai-resources', '--expected-source-sha', $wrongSha) -Wait -PassThru
-          if ($negative.ExitCode -eq 0) { throw 'Frozen candidate accepted the wrong source SHA' }
+          if ($negative.ExitCode -ne 3) { throw "Expected source mismatch exit 3, got $($negative.ExitCode)" }
+          Write-Output 'Frozen candidate rejected the wrong SHA with exit 3'
           if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $manifest.file.sha256) { throw 'EXE changed during smoke' }
           Get-Content -LiteralPath (Join-Path $env:QA_DIST 'QA_BUILD.json')
           Write-Output 'Hosted build and launch observations only. Actual CPU/RTX/offline/Blender render and physical Windows 11 checks remain pending.'
