@@ -1,4 +1,4 @@
-"""Read-only consistency review of a CPU smoke bundle, not inference attestation."""
+"""Read-only consistency review of a CPU or RTX smoke bundle, not inference attestation."""
 import argparse
 from hashlib import sha256
 from io import BytesIO
@@ -43,22 +43,30 @@ def _json(root, relative):
     return value
 
 
-def review_cpu_smoke(directory, expected_sha):
+def _review_smoke(directory, expected_sha, *, rtx):
+    kind, profile, size, steps = ('rtx', 'GPU', 1024, 20) if rtx else ('cpu', 'CPU', 512, 1)
     _require(isinstance(expected_sha, str) and re.fullmatch(r'[0-9a-f]{40}', expected_sha), 'Expected full source SHA')
     root = Path(directory).resolve(strict=True)
     _require(root.is_dir(), 'Expected evidence directory')
     try:
-        report = _json(root, 'cpu-smoke.json')
-        _require(type(report['schema']) is int and report['schema'] == 2 and report['status'] == 'cpu_smoke_observation', 'Wrong report kind')
+        report = _json(root, f'{kind}-smoke.json')
+        _require(type(report['schema']) is int and report['schema'] == 2 and report['status'] == f'{kind}_smoke_observation', 'Wrong report kind')
         source = report['source']
         _require(source['source_sha'] == expected_sha and source['checkout_clean'] is True and source['evidence_kind'] == 'local_git_observation', 'Wrong source observation')
-        _require(report['gpu_verified'] is False and report['offline_verified'] is False and report['runtime']['profile'] == 'CPU', 'Wrong CPU observation flags')
+        _require(report['gpu_verified'] is False and report['offline_verified'] is False and report['runtime']['profile'] == profile, 'Wrong smoke observation flags')
+        if rtx:
+            devices = report['runtime']['devices']
+            _require(isinstance(devices, list) and any(
+                isinstance(d, dict) and d.get('type') == 'cuda'
+                and isinstance(d.get('name'), str) and 'nvidia' in d['name'].lower()
+                and 'rtx' in d['name'].lower() for d in devices),
+                'NVIDIA RTX CUDA runtime observation required')
         job = report['job_id']
         _require(isinstance(job, str) and re.fullmatch(r'[0-9a-f]{32}', job), 'Invalid job identifier')
         prompt = report['prompt_id']
         _require(isinstance(prompt, str) and str(uuid.UUID(prompt)) == prompt, 'Invalid prompt identifier')
         req = report['request']
-        _require(all(type(req[k]) is int and req[k] == v for k, v in dict(width=512, height=512, steps=1, count=1, seed=0).items()) and type(req['cfg']) in (int, float) and req['cfg'] == 7, 'Wrong CPU smoke settings')
+        _require(all(type(req[k]) is int and req[k] == v for k, v in dict(width=size, height=size, steps=steps, count=1, seed=0).items()) and type(req['cfg']) in (int, float) and req['cfg'] == 7, 'Wrong smoke settings')
         _require(report['model']['model_id'] == req['model_id'], 'Wrong model observation')
         folder = Path('images') / job
         manifest = _json(root, folder / 'manifest.json')
@@ -66,9 +74,9 @@ def review_cpu_smoke(directory, expected_sha):
         _require(manifest['observation'] == dict(schema=1, stage='before_enqueue', runtime=report['runtime'], model=dict(report['model'], status='local_file_matched')), 'Manifest observation mismatch')
         raw = _read(root, folder / 'image.png', 32 * 1024 * 1024)
         digest = sha256(raw).hexdigest()
-        _require(report['output'] == dict(sha256=digest, width=512, height=512) and manifest['sha256'] == digest, 'Image digest or dimensions mismatch')
+        _require(report['output'] == dict(sha256=digest, width=size, height=size) and manifest['sha256'] == digest, 'Image digest or dimensions mismatch')
         with Image.open(BytesIO(raw)) as image:
-            _require(image.format == 'PNG' and image.size == (512, 512) and getattr(image, 'n_frames', 1) == 1, 'Wrong image format or dimensions')
+            _require(image.format == 'PNG' and image.size == (size, size) and getattr(image, 'n_frames', 1) == 1, 'Wrong image format or dimensions')
             image.verify()
         with Image.open(BytesIO(raw)) as image:
             image.load()
@@ -79,12 +87,22 @@ def review_cpu_smoke(directory, expected_sha):
                 gpu_verified=False, offline_verified=False, release_verified=False)
 
 
+def review_cpu_smoke(directory, expected_sha):
+    return _review_smoke(directory, expected_sha, rtx=False)
+
+
+def review_rtx_smoke(directory, expected_sha):
+    return _review_smoke(directory, expected_sha, rtx=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run-dir', type=Path, required=True)
     parser.add_argument('--source-sha', required=True)
+    parser.add_argument('--rtx', action='store_true', help='Review an RTX observation instead of CPU.')
     args = parser.parse_args()
-    print(json.dumps(review_cpu_smoke(args.run_dir, args.source_sha), indent=2))
+    review = review_rtx_smoke if args.rtx else review_cpu_smoke
+    print(json.dumps(review(args.run_dir, args.source_sha), indent=2))
 
 
 if __name__ == '__main__':

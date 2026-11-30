@@ -92,3 +92,12 @@ CI의 QA 빌드는 전체 회귀 성공 후 명시적 후보 빌드 마커가 �
     .\.venv\Scripts\python.exe -m studio.local_ai.cpu_smoke --rtx --source-sha $ExpectedSha --runtime-root $RuntimeRoot --model-root $ModelRoot --evidence-dir $EvidenceRoot --port 8189 --timeout 3600 --accept-model-license
 
 보고된 NVIDIA RTX CUDA 장치가 없으면 작업 등록 전 실패한다. 성공 시 rtx-smoke.json, 실제 PNG, manifest 및 jobs.db를 보존한다. GPU/오프라인 검증 플래그는 자동 통과 처리하지 않는다. 실제 Windows 11/RTX, 드라이버, GPU 사용률 및 peak RAM/VRAM, 실행 중 네트워크 차단 조건은 사용자가 별도로 확인한다. 오프라인 검증을 위해 OS 네트워크 설정을 자동 변경하지 않는다. CPU 증거 대조 도구는 RTX 보고서에 적용하지 않는다. 실제 실행 및 최종 QA 후보 연결은 아직 검증 대기다.
+
+
+## 9. RTX smoke 결과 파일 대조 (읽기 전용)
+
+RTX 실행의 run 폴더와 정확한 소스 SHA를 지정한다. CPU 검증과 달리 명시적으로 --rtx를 사용한다.
+
+    .\.venv\Scripts\python.exe -m studio.local_ai.smoke_review --rtx --run-dir $RunDir --source-sha $ExpectedSha
+
+rtx-smoke.json, manifest 및 실제 PNG의 SHA-256, 1024×1024 해상도, 20 steps, 보고된 NVIDIA RTX CUDA 장치 등의 일치를 검사한다. 파일 일치 결과는 실제 장치 사용, 모델 로딩, 실제 추론, 오프라인, 릴리즈 통과를 의미하지 않는다. 원본 DB와 로그 및 수동 검증 증거를 별도로 보존한다.
