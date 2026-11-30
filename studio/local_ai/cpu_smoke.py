@@ -42,7 +42,9 @@ def exercise_cpu_smoke(runtime, controller, request, *, observe, verify, read,
         check()
         if not _idle(controller.client):
             raise ValueError('Engine queue is no longer idle')
-        (job_id,) = controller.store.enqueue(request)
+        observation = {'schema': 1, 'stage': 'before_enqueue', 'runtime': observed,
+                       'model': dict(model, status='local_file_matched')}
+        (job_id,) = controller.store.enqueue(request, observation=observation)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             check()

@@ -11,6 +11,7 @@ import zlib
 
 from PIL import Image
 from .storage_guard import DirectoryIdentity, StagedOutput
+from .observations import canonical_observation
 from .client import MAX_IMAGE, prompt_uuid
 from .workflow import GenerationRequest, job_hex, validate_request
 
@@ -63,7 +64,7 @@ def _decode_png(raw, expected):
 
 
 def _canonical_metadata(job_id, metadata):
-    if not isinstance(metadata, dict) or metadata.keys() != SOURCE_FIELDS:
+    if not isinstance(metadata, dict) or set(metadata) not in (SOURCE_FIELDS, SOURCE_FIELDS | {'observation'}):
         raise ValueError('Unexpected output metadata fields')
     if job_hex(job_id) != job_id or metadata['job_id'] != job_id or job_hex(metadata['batch_id']) != metadata['batch_id']:
         raise ValueError('Invalid output identity')
@@ -76,7 +77,10 @@ def _canonical_metadata(job_id, metadata):
         raise ValueError('Invalid output generation parameters') from exc
     if request.count != 1:
         raise ValueError('Expected a single image job')
-    return dict(metadata, request=asdict(request)), (request.width, request.height)
+    normalized = dict(metadata, request=asdict(request))
+    if 'observation' in normalized:
+        normalized['observation'] = canonical_observation(normalized['observation'], request.model_id)
+    return normalized, (request.width, request.height)
 
 
 def _json_bytes(value):
@@ -112,7 +116,8 @@ class OutputStore:
         manifest = json.loads(_bounded_read(folder / 'manifest.json', MAX_METADATA))
         if not isinstance(manifest, dict) or manifest.get('schema') != 1 or manifest.get('status') != 'completed':
             raise ValueError('Invalid output manifest')
-        meta, expected = _canonical_metadata(folder.name, {k: manifest.get(k) for k in SOURCE_FIELDS})
+        fields = SOURCE_FIELDS | ({'observation'} if 'observation' in manifest else set())
+        meta, expected = _canonical_metadata(folder.name, {k: manifest.get(k) for k in fields})
         raw = _bounded_read(path, MAX_IMAGE)
         if sha256(raw).hexdigest() != manifest.get('sha256'):
             raise ValueError('Original image checksum mismatch')
@@ -151,7 +156,8 @@ class OutputStore:
     def _existing(self, folder, digest, metadata):
         path = folder / 'image.png'
         manifest, _ = self.read(path)
-        if manifest['sha256'] != digest or any(manifest.get(k) != v for k, v in metadata.items()):
+        if (manifest['sha256'] != digest or manifest.get('observation') != metadata.get('observation')
+                or any(manifest.get(k) != v for k, v in metadata.items())):
             raise FileExistsError('Existing job output differs; not overwritten')
         return path
 

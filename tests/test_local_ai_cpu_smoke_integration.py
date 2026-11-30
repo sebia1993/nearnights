@@ -113,8 +113,48 @@ class CpuSmokeEntryPointTests(unittest.TestCase):
         self.assertEqual(manifest['sha256'], digest)
         self.assertEqual(manifest['job_id'], row['id'])
         self.assertEqual(manifest['request']['seed'], 0)
+        self.assertEqual(row['observation'], manifest['observation'])
+        self.assertEqual(manifest['observation']['stage'], 'before_enqueue')
+        self.assertEqual(manifest['observation']['runtime'], evidence['runtime'])
+        self.assertEqual(manifest['observation']['model'], dict(evidence['model'], status='local_file_matched'))
+        self.assertEqual(JobStore(run / 'jobs.db').get(row['id'])['observation'], row['observation'])
         self.assertEqual(len(self.engine.posts), 1)
         self.runtime.stop.assert_called_once()
+
+    def test_missing_manifest_observation_is_not_a_verified_result(self):
+        from studio.local_ai.results import preview_result
+        from studio.local_ai.gallery import gallery_entries
+
+        self.execute()
+        run = self.run_directory()
+        store = JobStore(run / 'jobs.db')
+        row = store.list_jobs()[0]
+        outputs = OutputStore(run / 'images')
+        manifest_path = Path(row['output_path']).with_name('manifest.json')
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        del manifest['observation']
+        manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'does not match ledger'):
+            preview_result(store, outputs, row['id'])
+        self.assertIsNotNone(gallery_entries(store, outputs)[0].error)
+
+    def test_invalid_observation_and_retry_do_not_reuse_evidence(self):
+        from test_local_ai_observations import example_observation
+        from studio.local_ai.workflow import GenerationRequest
+
+        store = JobStore(self.parent / 'ledger.db')
+        req = GenerationRequest('test', 'test', '', self.model_id, width=512, height=512)
+        observation = example_observation()
+        invalid = dict(observation, stage='engine_loaded')
+        with self.assertRaises(ValueError):
+            store.enqueue(req, observation=invalid)
+        self.assertEqual(store.list_jobs(), [])
+        (job_id,) = store.enqueue(req, observation=observation)
+        self.assertEqual(store.claim_next()['observation'], observation)
+        store.mark_failed(job_id, 'fixture')
+        retry_id = store.retry(job_id)
+        self.assertNotIn('observation', store.get(retry_id))
+        self.assertEqual(store.get(job_id)['observation'], observation)
 
     def test_corrupt_png_cannot_publish_success_evidence(self):
         with self.assertRaisesRegex(RuntimeError, 'did not complete'):

@@ -8,6 +8,7 @@ import sqlite3
 import uuid
 
 from .client import prompt_uuid
+from .observations import canonical_observation
 from .workflow import GenerationRequest, validate_request
 
 ACTIVE = ('unknown', 'submitted', 'running')
@@ -39,6 +40,10 @@ class JobStore:
                     retry_of TEXT REFERENCES jobs(id), output_path TEXT,
                     error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
                 )''')
+                # Additive optional table: old schema-1 ledgers remain readable.
+                conn.execute('''CREATE TABLE IF NOT EXISTS job_observations (
+                    job_id TEXT PRIMARY KEY REFERENCES jobs(id), observation_json TEXT NOT NULL
+                )''')
                 conn.execute('PRAGMA user_version=1')
 
     @contextmanager
@@ -64,7 +69,9 @@ class JobStore:
 
     @staticmethod
     def _read(conn, job_id):
-        row = conn.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()
+        row = conn.execute('''SELECT jobs.*, job_observations.observation_json FROM jobs
+                              LEFT JOIN job_observations ON job_observations.job_id=jobs.id
+                              WHERE jobs.id=?''', (job_id,)).fetchone()
         if row is None:
             raise ValueError('Unknown Local AI job')
         return row
@@ -74,6 +81,9 @@ class JobStore:
         result = dict(row)
         result['request'] = validate_request(GenerationRequest(**json.loads(result.pop('request_json'))))
         result['cancel_requested'] = bool(result['cancel_requested'])
+        observation = result.pop('observation_json')
+        if observation is not None:
+            result['observation'] = canonical_observation(json.loads(observation), result['request'].model_id)
         return result
 
     @staticmethod
@@ -85,12 +95,20 @@ class JobStore:
                       ordinal, retry_of, stamp, stamp))
         return job_id
 
-    def enqueue(self, request: GenerationRequest) -> list[str]:
+    def enqueue(self, request: GenerationRequest, *, observation=None) -> list[str]:
         request = validate_request(request)
+        if observation is not None:
+            if request.count != 1:
+                raise ValueError('A pre-enqueue observation applies to one job only')
+            observation = canonical_observation(observation, request.model_id)
         batch = uuid.uuid4().hex
         with self._write() as conn:
-            return [self._insert(conn, replace(request, count=1, seed=request.seed+i), batch, i+1)
-                    for i in range(request.count)]
+            ids = [self._insert(conn, replace(request, count=1, seed=request.seed+i), batch, i+1)
+                   for i in range(request.count)]
+            if observation is not None:
+                conn.execute('INSERT INTO job_observations (job_id,observation_json) VALUES (?,?)',
+                             (ids[0], json.dumps(observation, ensure_ascii=False, allow_nan=False)))
+            return ids
 
     def get(self, job_id: str) -> dict:
         with self._connection() as conn:
@@ -98,7 +116,8 @@ class JobStore:
 
     def list_jobs(self) -> list[dict]:
         with self._connection() as conn:
-            return [self._decode(row) for row in conn.execute('SELECT * FROM jobs ORDER BY seq')]
+            return [self._decode(row) for row in conn.execute('''SELECT jobs.*, job_observations.observation_json FROM jobs
+                      LEFT JOIN job_observations ON job_observations.job_id=jobs.id ORDER BY jobs.seq''')]
 
     def claim_next(self):
         """Record dispatch intent before network I/O. Unknown blocks subsequent claims."""

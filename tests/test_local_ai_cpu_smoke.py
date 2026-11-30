@@ -47,7 +47,10 @@ class SmokeTests(unittest.TestCase):
         evidence = self.run_smoke()
         self.assertEqual(evidence['status'], 'cpu_smoke_observation')
         self.assertEqual(evidence['output']['sha256'], 'a'*64)
-        self.controller.store.enqueue.assert_called_once_with(self.request)
+        self.controller.store.enqueue.assert_called_once_with(
+            self.request, observation={'schema': 1, 'stage': 'before_enqueue',
+                                       'runtime': {'profile': 'CPU'},
+                                       'model': {'model_id': self.request.model_id, 'status': 'local_file_matched'}})
         self.runtime.stop.assert_called_once()
         self.verify.assert_called_once_with(self.request.model_id)
         self.read.assert_called_once_with('job')

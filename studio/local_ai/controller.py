@@ -170,6 +170,8 @@ class JobController:
             png = self.client.fetch_image(ref)
             metadata = {'job_id': jid, 'batch_id': job['batch_id'], 'prompt_id': job['prompt_id'],
                         'request': asdict(job['request']), 'created_at': job['created_at']}
+            if 'observation' in job:
+                metadata['observation'] = job['observation']
             path = self.output_store.save(jid, png, metadata)
         except (KeyError, TypeError, ValueError, AttributeError):
             self.store.mark_failed(jid, 'Invalid or unexpected image output')

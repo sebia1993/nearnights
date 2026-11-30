@@ -30,7 +30,8 @@ def _verified(store, outputs, job_id):
     manifest, image = outputs.read(path)
     if (manifest['job_id'] != job_id or manifest['batch_id'] != row['batch_id'] or
             manifest['prompt_id'] != row['prompt_id'] or manifest['created_at'] != row['created_at'] or
-            manifest['request'] != asdict(row['request'])):
+            manifest['request'] != asdict(row['request']) or
+            manifest.get('observation') != row.get('observation')):
         raise ValueError('Output does not match ledger')
     return row, path, manifest, image
 

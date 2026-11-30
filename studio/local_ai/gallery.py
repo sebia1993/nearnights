@@ -20,7 +20,8 @@ def gallery_entries(store, output_store) -> list[GalleryEntry]:
             path = Path(job['output_path'])
             manifest, _ = output_store.read(path)
             if (manifest['job_id'] != job['id'] or manifest['batch_id'] != job['batch_id'] or
-                    manifest['prompt_id'] != job['prompt_id'] or manifest['request'] != asdict(job['request'])):
+                    manifest['prompt_id'] != job['prompt_id'] or manifest['request'] != asdict(job['request']) or
+                    manifest.get('observation') != job.get('observation')):
                 raise ValueError('Output does not match the job ledger')
             entries.append(GalleryEntry(job['id'], path, path.with_name('thumbnail.png'), None))
         except (OSError, ValueError, KeyError, TypeError):
