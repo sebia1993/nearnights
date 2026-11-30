@@ -14,7 +14,7 @@ class LocalAISession:
     keep the session alive until close has completed; there is no forced stop.
     """
 
-    _ARITY = {'models': 0, 'runtime_info': 0, 'verify_model': 1, 'jobs': 0, 'enqueue': 1, 'enqueue_verified': 1, 'cancel': 1, 'retry': 1, 'preview': 1, 'export': 2, 'close': 0}
+    _ARITY = {'models': 0, 'runtime_info': 0, 'verify_model': 1, 'jobs': 0, 'enqueue': 1, 'enqueue_verified': 1, 'cancel': 1, 'cancel_all': 0, 'retry': 1, 'preview': 1, 'export': 2, 'close': 0}
     _TERMINAL = frozenset(('completed', 'failed', 'cancelled'))
 
     def __init__(self, worker, runtime):
@@ -181,6 +181,9 @@ class LocalAISession:
             return enqueue_verified_batch(request, verify, observe, controller.store.enqueue_verified_batch)
         if action == 'cancel':
             return controller.cancel(*args)
+        if action == 'cancel_all':
+            # Worker owns ledger lease; no global interrupt or terminal assumption.
+            return controller.store.request_cancel_all()
         if action == 'retry':
             row = controller.store.get(args[0])
             if 'observation' in row:

@@ -8,6 +8,7 @@ import sqlite3
 import uuid
 
 from .client import prompt_uuid
+from .cancel_all import request_cancel_all
 from .observations import canonical_observation
 from .workflow import GenerationRequest, validate_request
 
@@ -197,6 +198,11 @@ class JobStore:
             status = 'cancelled' if row['status'] == 'queued' else row['status']
             conn.execute('UPDATE jobs SET status=?,cancel_requested=1,updated_at=? WHERE id=?',
                          (status, now(), job_id))
+
+    def request_cancel_all(self):
+        """Cancel local queued work atomically; active work still needs engine evidence."""
+        with self._write() as conn:
+            return request_cancel_all(conn, now())
 
     def confirm_cancelled(self, job_id: str):
         """Call only after controller confirms safe cancellation or terminal engine state."""

@@ -266,6 +266,19 @@ class PanelTests(unittest.TestCase):
         self.panel.poll_once()
         self.assertTrue(self.panel.can_exit())
 
+    def test_disconnect_offers_wait_or_cancel_without_forced_close(self):
+        job = dict(id='a', status='running', cancel_requested=False, request=SimpleNamespace(seed=7, steps=20))
+        self.panel.show_jobs([job])
+        with patch('studio.local_ai.panel.messagebox.askyesno', return_value=False):
+            self.panel.disconnect()
+        self.assertFalse(any(a in ('cancel_all', 'close') for a, _ in self.session.calls))
+        with patch('studio.local_ai.panel.messagebox.askyesno', return_value=True):
+            self.panel.disconnect()
+            self.panel.disconnect()
+        self.assertEqual(sum(a == 'cancel_all' for a, _ in self.session.calls), 1)
+        self.assertFalse(any(a == 'close' for a, _ in self.session.calls))
+        self.assertEqual(str(self.panel.generate_button['state']), 'disabled')
+
     def test_generation_error_does_not_auto_retry(self):
         self.panel.original.insert('1.0', 'test')
         self.panel.vars['model_id'].set('base.safetensors')

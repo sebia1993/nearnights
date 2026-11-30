@@ -93,6 +93,25 @@ class JobStoreTests(unittest.TestCase):
         self.store.confirm_cancelled(first)
         self.assertEqual(self.store.get(first)['status'], 'cancelled')
 
+    def test_shutdown_cancel_all_persists_and_blocks_new_dispatch(self):
+        first, second, third, fourth = self.store.enqueue(self.request)
+        self.store.claim_next()
+        self.store.bind_prompt(first, str(uuid.uuid4()))
+        self.store.mark_running(first)
+        self.store.mark_completed(first, 'keep.png')
+        self.store.claim_next()
+        self.assertEqual(self.store.request_cancel_all(), 3)
+        reopened = JobStore(self.path)
+        self.assertEqual(reopened.get(first)['output_path'], 'keep.png')
+        self.assertEqual(reopened.get(second)['status'], 'unknown')
+        self.assertTrue(reopened.get(second)['cancel_requested'])
+        self.assertEqual(reopened.get(third)['status'], 'cancelled')
+        self.assertEqual(reopened.get(fourth)['status'], 'cancelled')
+        self.assertIsNone(reopened.claim_next())
+        self.assertEqual(reopened.request_cancel_all(), 0)
+        with self.assertRaises(ValueError):
+            reopened.retry(second)
+
     def test_retry_new_identity_preserves_seed_and_source(self):
         first = self.store.enqueue(replace(self.request, count=1))[0]
         self.store.claim_next()
