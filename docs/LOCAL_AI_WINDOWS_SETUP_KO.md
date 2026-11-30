@@ -52,7 +52,7 @@ GitHub에서 전달받은 **검증 대상 정확한 40자리 후보 SHA**로 별
 | 4장 순차 생성/seed 및 재시도 | 작업별 상태, seed, PNG/manifest, 작업 DB | 사용자 검증 대기 |
 | 네트워크 차단 후 로컬 생성 | 외부 네트워크 차단 조건 및 실제 생성 결과(loopback 유지) | 사용자 검증 대기 |
 | 외장 HDD/SSD 실제 모델 로딩·분리/재연결 | 안전한 테스트 결과 및 데이터 보존 여부 | 사용자 검증 대기 |
-| QA EXE 기동·기존 Blender 모드 | 실제 EXE 파일 SHA256, 정확한 후보 SHA, Windows 빌드, 기동 결과 | QA 후보 미제작 |
+| QA EXE 기동·기존 Blender 모드 | 실제 EXE 파일 SHA256, 정확한 후보 SHA, Windows 빌드, 기동 결과 | 호스팅 빌드·기동 성공, 공개 다운로드 미제공 |
 
 GPU 또는 오프라인 검증을 CPU smoke/CI로 대체하지 않는다. 실제 검증이 없는 상태의 배포는 정책상 허용되는 QA 후보까지만 가능하며, 정식 지원/릴리스로 표시하지 않는다.
 
@@ -61,7 +61,7 @@ GPU 또는 오프라인 검증을 CPU smoke/CI로 대체하지 않는다. 실제
 
 이 절차는 **앱 단일 EXE 제작과 호스팅 CI의 실행 검증** 전용이다. 실제 RTX/CPU/오프라인/사용자 PC 검증 또는 배포 승인과는 다르다. 배포 파일이나 다운로드 링크가 아직 없는 상태에서 사용자에게 빌드를 요구하지 않는다.
 
-깨끗한 정확한 후보 SHA의 Windows AMD64 Python 3.12 가상환경에서 직접 빌드 의존성을 설치하고 소스 밖 기존 디렉터리를 지정한다. PyInstaller 6.11.1은 기존 B 빌드의 직접 버전으로 선택했으며 C 호환성은 신규 Windows CI로 확인해야 한다. 직접 의존성 핀은 전체 전이 의존성/라이선스 검증을 대신하지 않는다.
+깨끗한 정확한 후보 SHA의 Windows AMD64 Python 3.12 가상환경에서 직접 빌드 의존성을 설치하고 소스 밖 기존 디렉터리를 지정한다. PyInstaller 6.11.1로 C 호스팅 Windows Server 2025 앱 전용 빌드와 GUI 기동 검증을 완료했다. 실제 엔진 및 물리 Windows 11 호환성은 미확정이다. 직접 의존성 핀은 전체 전이 의존성/라이선스 검증을 대신하지 않는다.
 
     .\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r requirements-local-ai-build.txt
     .\.venv\Scripts\python.exe -m studio --smoke-local-ai-resources
@@ -70,3 +70,8 @@ GPU 또는 오프라인 검증을 CPU smoke/CI로 대체하지 않는다. 실제
 새 빌드 폴더의 dist에 NearNightsStudio-LocalAI.exe, CANDIDATE_SHA.txt, SHA256SUMS.txt, QA_BUILD.json이 생성된다. 실제 Windows PE32+ AMD64 헤더 및 파일 SHA256/크기를 관측하고 Git 상태를 전후 확인한다. 모델 파일, ComfyUI, PyTorch, Blender 실행 파일은 명시적 데이터 리소스에 포함하지 않는다. 원래 Blender 스크립트와 고정 SDXL JSON/런타임 잠금 참조 파일만 앱 리소스로 포함한다.
 
 CI의 QA 빌드는 전체 회귀 성공 후 명시적 후보 빌드 마커가 붙은 C 커밋 또는 C 수동 실행에서만 수행한다. 패키지 리소스 smoke와 GUI 시작 smoke는 외부 엔진에 접속하지 않는다. 공개 저장소 및 원본에 명시 라이선스가 없는 점과 C 재배포 조건을 별도 확인하기 전에는 EXE 아티팩트 업로드, GitHub Release 게시, 직접 링크 안내 또는 이메일 발송을 하지 않는다. 실제 모델 및 RTX/오프라인/Blender 렌더는 별도 게이트다.
+
+
+## 6. 호스팅 QA 빌드 결과 (2026-11-30)
+
+[CI 46329703911](https://github.com/sebia1993/nearnights/actions/runs/46329703911)에서 소스 `c91c19de17171e40bf78997d7ba5bad073269659`의 전체 194개 테스트, Windows x64 EXE 빌드, 패키징 리소스/GUI 기동, 실행 전후 파일 SHA-256 검사가 성공했다. **실제 배포 파일은 업로드하지 않았으며 다운로드 가능한 후보는 없다.** 현재 EXE 사용 검증을 시작할 필요는 없다. 향후 권한/정책에 맞는 정확한 QA 후보 파일과 해시를 전달한 뒤 본 체크리스트를 수행한다. 상세: [호환성 기록](LOCAL_AI_COMPATIBILITY.md).
