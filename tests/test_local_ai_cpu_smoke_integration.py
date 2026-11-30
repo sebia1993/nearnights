@@ -177,9 +177,26 @@ class CpuSmokeEntryPointTests(unittest.TestCase):
         (job_id,) = store.enqueue(req, observation=observation)
         self.assertEqual(store.claim_next()['observation'], observation)
         store.mark_failed(job_id, 'fixture')
-        retry_id = store.retry(job_id)
-        self.assertNotIn('observation', store.get(retry_id))
+        # An observed job must never silently downgrade to an unobserved retry.
+        with self.assertRaisesRegex(ValueError, 'Observed retry requires fresh evidence'):
+            store.retry(job_id)
+        from studio.local_ai.observations import ordinary_observation
+        unverified = ordinary_observation(req, lambda: observation['runtime'])
+        with self.assertRaisesRegex(ValueError, 'cannot change the model evidence class'):
+            store.retry(job_id, observation=unverified)
+        self.assertEqual(len(store.list_jobs()), 1)
         self.assertEqual(store.get(job_id)['observation'], observation)
+        fresh = example_observation()
+        fresh['runtime']['ram_free'] = 128
+        retry_id = store.retry(job_id, observation=fresh)
+        reopened = JobStore(store.db)
+        retried = reopened.get(retry_id)
+        self.assertEqual(retried['observation'], fresh)
+        self.assertNotEqual(retried['observation'], observation)
+        self.assertEqual(retried['request'], reopened.get(job_id)['request'])
+        self.assertEqual(retried['retry_of'], job_id)
+        self.assertEqual(reopened.get(job_id)['observation'], observation)
+        self.assertEqual(reopened.get(job_id)['status'], 'failed')
 
     def test_verified_retry_atomic_new_observation_and_preserved_original(self):
         from test_local_ai_observations import example_observation
