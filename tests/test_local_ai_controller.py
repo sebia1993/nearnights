@@ -270,6 +270,41 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(len(self.engine.posts), 1)
         self.assertEqual(len(self.output.saved), 1)
 
+    def test_prompt_binding_conflict_preserves_old_job_and_blocks_new_dispatch(self):
+        from unittest.mock import patch
+        first, second, third, _ = self.store.enqueue(self.request)
+        self.ctrl.run_pending()
+        pid = self.store.get(first)['prompt_id']
+        self.engine.finish()
+        self.ctrl.reconcile()
+        self.assertEqual(self.store.get(first)['status'], 'completed')
+        # An inconsistent engine response reuses an already-bound prompt ID.
+        with patch.object(self.engine, 'submit', return_value=pid) as submit:
+            self.ctrl.run_pending()
+            self.assertEqual(self.store.get(second)['status'], 'unknown')
+            row = self.store.get(second)
+            self.assertIsNone(row['prompt_id'])
+            self.assertIn('binding conflict', row['error'])
+            self.engine.finished.clear()
+            workflow = build_workflow(row['request'], second, row['request'].seed)
+            self.engine.pending.append([0, pid, workflow, {'client_id': row['client_id']}, ['7']])
+            self.ctrl.cancel(second)
+            self.ctrl.run_pending()
+            self.assertEqual(self.store.get(second)['status'], 'unknown')
+            self.assertEqual(self.store.get(third)['status'], 'queued')
+            self.assertEqual(self.engine.deletes, [])
+            self.assertEqual(len(self.output.saved), 1)
+            submit.assert_called_once()
+        # Simulate corrected unique terminal engine evidence, not a forced reset.
+        self.engine.pending[0][1] = str(uuid.uuid4())
+        self.engine.finish()
+        self.ctrl.reconcile()
+        self.assertEqual(self.store.get(second)['status'], 'cancelled')
+        self.assertEqual(self.store.get(first)['status'], 'completed')
+        self.assertEqual(self.store.get(first)['prompt_id'], pid)
+        self.assertEqual(len(self.output.saved), 1)
+        self.assertEqual(self.engine.deletes, [])
+
     def test_duplicate_or_deep_progress_json_is_ignored(self):
         pid = str(uuid.uuid4())
         raw = '{"type":"progress","data":{"prompt_id":"'+pid+'","node":"5","value":1,"value":4,"max":20}}'

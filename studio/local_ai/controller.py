@@ -77,8 +77,18 @@ class JobController:
                 except EngineError:
                     self.store.mark_failed(jid, 'Engine rejected request or preflight failed')
                 else:
-                    self.store.bind_prompt(jid, pid)
+                    self._bind_or_hold(jid, pid)
             self._emit(jid)
+
+    def _bind_or_hold(self, job_id, prompt_id):
+        try:
+            self.store.bind_prompt(job_id, prompt_id)
+        except ValueError:
+            # A conflicting identifier is not a definite rejection. Keep the
+            # durable dispatch intent, do not adopt or retry another job.
+            self.store.mark_unknown(job_id, 'Prompt binding conflict; reconcile before retry')
+            return False
+        return True
 
     def cancel(self, job_id):
         self.store.request_cancel(job_id)
@@ -118,8 +128,9 @@ class JobController:
                 self._emit(jid)
                 return
             pid, (state, record) = next(iter(found.items()))
-            if job['status'] == 'unknown':
-                self.store.bind_prompt(jid, pid)
+            if job['status'] == 'unknown' and not self._bind_or_hold(jid, pid):
+                self._emit(jid)
+                return
             job = self.store.get(jid)
             if state == 'running':
                 self.store.mark_running(jid)
