@@ -21,7 +21,8 @@ class Fixture:
         self.release_start.set()
         self.fail = False
         self.managed = managed
-        self.store = SimpleNamespace(db=db, list_jobs=lambda: list(self.rows), enqueue=self.enqueue)
+        self.store = SimpleNamespace(db=db, list_jobs=lambda: list(self.rows), enqueue=self.enqueue,
+                                     get=lambda jid: next(row for row in self.rows if row['id'] == jid))
         self.runtime = SimpleNamespace(start=self.start, stop=self.stop,
                                        owns_process=lambda: self.managed and self.started.is_set())
         self.controller = SimpleNamespace(store=self.store, client=SimpleNamespace(available_models=self.models),
@@ -275,6 +276,46 @@ class SessionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'managed mode'):
             session._execute('enqueue_verified', (req,))
         fixture.store.enqueue.assert_not_called()
+
+    def test_observed_retry_rechecks_model_and_runtime_without_fallback(self):
+        from unittest.mock import Mock, patch
+        from studio.local_ai.provenance import SDXL_BASE_REFERENCE as ref
+        from studio.local_ai.workflow import GenerationRequest
+        from test_local_ai_observations import example_observation
+
+        fixture = Fixture(self.db)
+        session = self.make_session(fixture)
+        request = GenerationRequest('test', 'test', '', ref.filename, width=512,
+                                    height=512, steps=1, cfg=7, seed=43, count=1)
+        old = example_observation()
+        fixture.rows.append(dict(id='original', status='failed', request=request, observation=old))
+        fixture.controller.retry = Mock(return_value='new')
+        fresh = example_observation()['runtime']
+        fresh['ram_free'] = 256
+        proof = SimpleNamespace(model_id=ref.filename, status='local_file_matched',
+                                sha256=ref.sha256, size_bytes=ref.size_bytes)
+        execute = session._execute
+
+        def dispatch(action, args):
+            if action == 'verify_model':
+                return proof
+            if action == 'runtime_info':
+                return fresh
+            return execute(action, args)
+
+        with patch.object(session, '_execute', side_effect=dispatch) as calls:
+            self.assertEqual(session._execute('retry', ('original',)), 'new')
+            self.assertIn(('verify_model', (ref.filename,)), [call.args for call in calls.call_args_list])
+        new_observation = fixture.controller.retry.call_args.kwargs['observation']
+        self.assertEqual(new_observation['runtime'], fresh)
+        self.assertNotEqual(new_observation, old)
+        self.assertEqual(fixture.controller.retry.call_args.args, ('original',))
+        fixture.controller.retry.reset_mock()
+        proof.sha256 = '0' * 64
+        with patch.object(session, '_execute', side_effect=dispatch):
+            with self.assertRaises(ValueError):
+                session._execute('retry', ('original',))
+        fixture.controller.retry.assert_not_called()
 
     def test_unknown_job_blocks_close(self):
         fixture = Fixture(self.db)

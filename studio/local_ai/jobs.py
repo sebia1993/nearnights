@@ -183,10 +183,18 @@ class JobStore:
         """Call only after controller confirms safe cancellation or terminal engine state."""
         self._transition(job_id, ACTIVE, 'cancelled', cancel=True)
 
-    def retry(self, job_id: str) -> str:
+    def retry(self, job_id: str, *, observation=None) -> str:
         with self._write() as conn:
             row = self._read(conn, job_id)
             if row['status'] not in ('failed', 'cancelled'):
                 raise ValueError('Only definite failed or cancelled jobs can be retried')
             request = self._decode(row)['request']
-            return self._insert(conn, request, uuid.uuid4().hex, 1, retry_of=job_id)
+            if observation is not None:
+                if row['observation_json'] is None:
+                    raise ValueError('Verified retry requires an observed original job')
+                observation = canonical_observation(observation, request.model_id)
+            new_id = self._insert(conn, request, uuid.uuid4().hex, 1, retry_of=job_id)
+            if observation is not None:
+                conn.execute('INSERT INTO job_observations (job_id,observation_json) VALUES (?,?)',
+                             (new_id, json.dumps(observation, ensure_ascii=False, allow_nan=False)))
+            return new_id

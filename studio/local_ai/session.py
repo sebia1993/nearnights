@@ -181,6 +181,13 @@ class LocalAISession:
         if action == 'cancel':
             return controller.cancel(*args)
         if action == 'retry':
+            row = controller.store.get(args[0])
+            if 'observation' in row:
+                from .verified_enqueue import retry_verified
+                return retry_verified(row,
+                                      lambda model_id: self._execute('verify_model', (model_id,)),
+                                      lambda: self._execute('runtime_info', ()),
+                                      controller.retry)
             return controller.retry(*args)
         if action == 'preview':
             from .results import preview_result

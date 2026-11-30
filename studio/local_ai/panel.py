@@ -177,7 +177,7 @@ class LocalAIPanel(ttk.Frame):
         self._buttons()
 
     def send(self, action, *args):
-        if not self.session or self.session.state != 'ready' or action in self.pending or 'close' in self.pending or 'verify_model' in self.pending or 'enqueue_verified' in self.pending:
+        if not self.session or self.session.state != 'ready' or action in self.pending or 'close' in self.pending or 'verify_model' in self.pending or 'enqueue_verified' in self.pending or 'retry' in self.pending:
             return
         try:
             self.pending[action] = self.session.submit(action, *args)
@@ -228,6 +228,8 @@ class LocalAIPanel(ttk.Frame):
         row = self.selected()
         if row and row['status'] in ('failed', 'cancelled'):
             self.send('retry', row['id'])
+            if 'retry' in self.pending:
+                self.status.set('재시도 등록 중 · 공식 검사 이력 작업은 파일/런타임 재검사')
 
     def preview(self):
         row = self.selected()
@@ -247,8 +249,8 @@ class LocalAIPanel(ttk.Frame):
             self.send('export', row['id'], dest)
 
     def disconnect(self):
-        if 'verify_model' in self.pending or 'enqueue_verified' in self.pending:
-            self.status.set('모델 파일 검사 완료 후 연결을 종료하세요.')
+        if 'verify_model' in self.pending or 'enqueue_verified' in self.pending or 'retry' in self.pending:
+            self.status.set('모델 파일 검사 또는 재시도 등록 완료 후 연결을 종료하세요.')
             return
         self.send('close')
 
@@ -262,7 +264,7 @@ class LocalAIPanel(ttk.Frame):
         return False
 
     def _buttons(self):
-        ready = self.session is not None and self.session.state == 'ready' and 'close' not in self.pending and 'verify_model' not in self.pending and 'enqueue_verified' not in self.pending and not self.exit_locked
+        ready = self.session is not None and self.session.state == 'ready' and 'close' not in self.pending and 'verify_model' not in self.pending and 'enqueue_verified' not in self.pending and 'retry' not in self.pending and not self.exit_locked
         connectable = self.launch is None and (self.session is None or self.session.join()) and not self.exit_locked
         row = self.selected()
         completed = ready and row and row['status'] == 'completed'

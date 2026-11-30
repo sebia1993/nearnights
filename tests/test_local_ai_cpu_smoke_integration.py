@@ -4,6 +4,7 @@ Only runtime, engine protocol, model verification and source observation are
 fixtures. A generated Pillow PNG is not an SDXL inference result.
 """
 from contextlib import ExitStack
+from dataclasses import replace
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -14,7 +15,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 from studio.local_ai.config import RuntimeConfig
-from studio.local_ai.cpu_smoke import run_cpu_smoke
+from studio.local_ai.cpu_smoke import run_cpu_smoke, run_rtx_smoke
 from studio.local_ai.jobs import JobStore
 from studio.local_ai.models import ModelInfo, ModelVerification
 from studio.local_ai.outputs import OutputStore
@@ -58,7 +59,7 @@ class CpuSmokeEntryPointTests(unittest.TestCase):
         Image.new('RGB', (512, 512), 'red').save(image, format='PNG')
         self.png = image.getvalue()
 
-    def execute(self, *, png=None, source_after=None, proof=None):
+    def execute(self, *, png=None, source_after=None, proof=None, rtx=False):
         submit = self.engine.submit
 
         def complete(workflow, client_id):
@@ -79,11 +80,12 @@ class CpuSmokeEntryPointTests(unittest.TestCase):
             stack.enter_context(patch.object(self.engine, 'fetch_image',
                                              return_value=self.png if png is None else png))
             stack.enter_context(patch('studio.local_ai.cpu_smoke.time.sleep', return_value=None))
-            return run_cpu_smoke(self.config, self.parent, self.model_id,
-                                 source_sha=self.source_sha, consent=True, timeout=10)
+            run = run_rtx_smoke if rtx else run_cpu_smoke
+            return run(self.config, self.parent, self.model_id,
+                       source_sha=self.source_sha, consent=True, timeout=10)
 
-    def run_directory(self):
-        dirs = list(self.parent.glob('nearnights-cpu-smoke-*'))
+    def run_directory(self, kind='cpu'):
+        dirs = list(self.parent.glob(f'nearnights-{kind}-smoke-*'))
         self.assertEqual(len(dirs), 1)
         return dirs[0]
 
@@ -155,6 +157,77 @@ class CpuSmokeEntryPointTests(unittest.TestCase):
         retry_id = store.retry(job_id)
         self.assertNotIn('observation', store.get(retry_id))
         self.assertEqual(store.get(job_id)['observation'], observation)
+
+    def test_verified_retry_atomic_new_observation_and_preserved_original(self):
+        from test_local_ai_observations import example_observation
+        from studio.local_ai.workflow import GenerationRequest
+
+        store = JobStore(self.parent / 'retry.db')
+        req = GenerationRequest('test', 'test', '', self.model_id, width=512, height=512, seed=43)
+        old = example_observation()
+        (job_id,) = store.enqueue(req, observation=old)
+        store.claim_next()
+        store.mark_failed(job_id, 'fixture')
+        fresh = example_observation()
+        fresh['runtime']['ram_free'] = 256
+        bad = example_observation()
+        bad['model']['sha256'] = '0' * 64
+        with self.assertRaises(ValueError):
+            store.retry(job_id, observation=bad)
+        self.assertEqual(len(store.list_jobs()), 1)
+        new_id = store.retry(job_id, observation=fresh)
+        reopened = JobStore(self.parent / 'retry.db')
+        original, new = reopened.get(job_id), reopened.get(new_id)
+        self.assertEqual(original['observation'], old)
+        self.assertEqual(original['status'], 'failed')
+        self.assertEqual(new['observation'], fresh)
+        self.assertEqual(new['request'], original['request'])
+        self.assertEqual(new['retry_of'], job_id)
+        self.assertNotEqual(new['client_id'], original['client_id'])
+        self.assertEqual(reopened.claim_next()['id'], new_id)
+
+    def test_rtx_entry_point_links_real_ledger_png_and_review(self):
+        from studio.local_ai.smoke_review import review_rtx_smoke
+
+        self.config = replace(self.config, profile='GPU')
+        self.runtime.config = self.config
+        self.runtime.probe.return_value['devices'] = [
+            {'type': 'cuda', 'name': 'NVIDIA GeForce RTX 4060', 'index': 0,
+             'vram_total': 1024, 'vram_free': 512}]
+        # Fixture mimics source observation schema, not real attestation.
+        self.source['evidence_kind'] = 'local_git_observation'
+        image = BytesIO()
+        Image.new('RGB', (1024, 1024), 'red').save(image, format='PNG')
+        report = self.execute(png=image.getvalue(), rtx=True)
+        run = self.run_directory('rtx')
+        self.assertEqual(report, run / 'rtx-smoke.json')
+        evidence = json.loads(report.read_text(encoding='utf-8'))
+        row, = JobStore(run / 'jobs.db').list_jobs()
+        self.assertEqual(row['status'], 'completed')
+        self.assertEqual(row['id'], evidence['job_id'])
+        self.assertEqual(row['request'].steps, 20)
+        self.assertEqual(row['request'].width, 1024)
+        self.assertEqual(row['observation']['runtime'], evidence['runtime'])
+        reviewed = review_rtx_smoke(run, self.source_sha)
+        self.assertEqual(reviewed['status'], 'files_consistent_only')
+        self.assertFalse(reviewed['gpu_verified'])
+        self.assertFalse(reviewed['actual_inference_verified'])
+        self.assertEqual(len(self.engine.posts), 1)
+        self.runtime.stop.assert_called_once()
+
+    def test_rtx_entry_point_wrong_device_does_not_submit(self):
+        self.config = replace(self.config, profile='GPU')
+        self.runtime.config = self.config
+        self.runtime.probe.return_value['devices'] = [
+            {'type': 'cuda', 'name': 'NVIDIA GeForce GTX 1660', 'index': 0,
+             'vram_total': 1024, 'vram_free': 512}]
+        with self.assertRaisesRegex(ValueError, 'NVIDIA RTX CUDA'):
+            self.execute(rtx=True)
+        run = self.run_directory('rtx')
+        self.assertFalse((run / 'rtx-smoke.json').exists())
+        self.assertEqual(JobStore(run / 'jobs.db').list_jobs(), [])
+        self.assertEqual(self.engine.posts, [])
+        self.runtime.stop.assert_called_once()
 
     def test_corrupt_png_cannot_publish_success_evidence(self):
         with self.assertRaisesRegex(RuntimeError, 'did not complete'):

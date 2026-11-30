@@ -83,8 +83,9 @@ class JobController:
         self.store.request_cancel(job_id)
         self._emit(job_id)
 
-    def retry(self, job_id):
-        new_id = self.store.retry(job_id)
+    def retry(self, job_id, *, observation=None):
+        new_id = (self.store.retry(job_id) if observation is None
+                  else self.store.retry(job_id, observation=observation))
         self._emit(new_id)
         return new_id
 

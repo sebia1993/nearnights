@@ -17,3 +17,11 @@ def enqueue_verified(request, verify, observe, enqueue):
                   'revision': ref.revision, 'license_id': ref.license_id},
     }, request.model_id)
     return enqueue(request, observation=observation)
+
+
+def retry_verified(row, verify, observe, retry):
+    """Recheck the same checkpoint before a fresh retry; never reuse old proof."""
+    if row['status'] not in ('failed', 'cancelled') or 'observation' not in row:
+        raise ValueError('Verified retry requires a failed or cancelled observed job')
+    return enqueue_verified(row['request'], verify, observe,
+                            lambda request, *, observation: retry(row['id'], observation=observation))
