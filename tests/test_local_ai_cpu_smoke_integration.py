@@ -123,6 +123,29 @@ class CpuSmokeEntryPointTests(unittest.TestCase):
         self.assertEqual(len(self.engine.posts), 1)
         self.runtime.stop.assert_called_once()
 
+    def test_cpu_review_cross_checks_real_closed_ledger_and_rejects_mismatch(self):
+        import sqlite3
+        from studio.local_ai.smoke_review import review_cpu_smoke
+
+        self.source['evidence_kind'] = 'local_git_observation'
+        self.execute()
+        run = self.run_directory()
+        db = run / 'jobs.db'
+        before = db.read_bytes()
+        result = review_cpu_smoke(run, self.source_sha, ledger=True)
+        self.assertTrue(result['ledger_consistent'])
+        self.assertFalse(result['actual_inference_verified'])
+        self.assertEqual(db.read_bytes(), before)
+        conn = sqlite3.connect(db)
+        try:
+            conn.execute("UPDATE jobs SET status='unknown'")
+            conn.commit()
+        finally:
+            conn.close()
+        with self.assertRaises(ValueError):
+            review_cpu_smoke(run, self.source_sha, ledger=True)
+        self.assertEqual(review_cpu_smoke(run, self.source_sha)['status'], 'files_consistent_only')
+
     def test_missing_manifest_observation_is_not_a_verified_result(self):
         from studio.local_ai.results import preview_result
         from studio.local_ai.gallery import gallery_entries
@@ -262,6 +285,7 @@ class CpuSmokeEntryPointTests(unittest.TestCase):
         self.assertEqual(row['request'].width, 1024)
         self.assertEqual(row['observation']['runtime'], evidence['runtime'])
         reviewed = review_rtx_smoke(run, self.source_sha)
+        self.assertTrue(review_rtx_smoke(run, self.source_sha, ledger=True)['ledger_consistent'])
         self.assertEqual(reviewed['status'], 'files_consistent_only')
         self.assertFalse(reviewed['gpu_verified'])
         self.assertFalse(reviewed['actual_inference_verified'])

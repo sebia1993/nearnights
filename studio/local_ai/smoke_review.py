@@ -43,7 +43,7 @@ def _json(root, relative):
     return value
 
 
-def _review_smoke(directory, expected_sha, *, rtx):
+def _review_smoke(directory, expected_sha, *, rtx, ledger=False):
     kind, profile, size, steps = ('rtx', 'GPU', 1024, 20) if rtx else ('cpu', 'CPU', 512, 1)
     _require(isinstance(expected_sha, str) and re.fullmatch(r'[0-9a-f]{40}', expected_sha), 'Expected full source SHA')
     root = Path(directory).resolve(strict=True)
@@ -82,17 +82,21 @@ def _review_smoke(directory, expected_sha, *, rtx):
             image.load()
     except (KeyError, TypeError, OSError, SyntaxError, Image.DecompressionBombError) as exc:
         raise ValueError('Invalid or incomplete smoke bundle') from exc
-    return dict(status='files_consistent_only', source_sha=expected_sha, job_id=job,
-                image_sha256=digest, actual_inference_verified=False,
-                gpu_verified=False, offline_verified=False, release_verified=False)
+    result = dict(status='files_consistent_only', source_sha=expected_sha, job_id=job,
+                  image_sha256=digest, actual_inference_verified=False,
+                  gpu_verified=False, offline_verified=False, release_verified=False)
+    if ledger:
+        from .ledger_review import review_smoke_ledger
+        result.update(review_smoke_ledger(root, manifest))
+    return result
 
 
-def review_cpu_smoke(directory, expected_sha):
-    return _review_smoke(directory, expected_sha, rtx=False)
+def review_cpu_smoke(directory, expected_sha, *, ledger=False):
+    return _review_smoke(directory, expected_sha, rtx=False, ledger=ledger)
 
 
-def review_rtx_smoke(directory, expected_sha):
-    return _review_smoke(directory, expected_sha, rtx=True)
+def review_rtx_smoke(directory, expected_sha, *, ledger=False):
+    return _review_smoke(directory, expected_sha, rtx=True, ledger=ledger)
 
 
 def main():
@@ -100,9 +104,10 @@ def main():
     parser.add_argument('--run-dir', type=Path, required=True)
     parser.add_argument('--source-sha', required=True)
     parser.add_argument('--rtx', action='store_true', help='Review an RTX observation instead of CPU.')
+    parser.add_argument('--ledger', action='store_true', help='Also cross-check the closed jobs.db snapshot.')
     args = parser.parse_args()
     review = review_rtx_smoke if args.rtx else review_cpu_smoke
-    print(json.dumps(review(args.run_dir, args.source_sha), indent=2))
+    print(json.dumps(review(args.run_dir, args.source_sha, ledger=args.ledger), indent=2))
 
 
 if __name__ == '__main__':

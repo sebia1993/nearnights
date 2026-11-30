@@ -109,3 +109,11 @@ rtx-smoke.json, manifest 및 실제 PNG의 SHA-256, 1024×1024 해상도, 20 ste
 
 ## 11. 공식 검사 후 다중 이미지 등록
 관리형 모드에서 미완료 작업 없이 SDXL 모델과 사용권을 확인하고 수량(1~100)을 설정한 뒤 '공식 검사 후 등록'을 누른다. 2장 이상은 배치 등록 직전 파일 해시 및 런타임 관측값을 한 번 수집하고 전체 작업과 함께 원자적으로 저장한다. 각 작업의 batch ID, 순번, 고유 job/client ID와 증가 seed가 유지되며 각 manifest에 before_batch_enqueue 관측값이 연결된다. 이는 배치 등록 시점의 공통 관측값이지 이미지별 재검사 또는 실제 로딩/추론 증거가 아니다. 검사 실패/DB 기록 실패 시 부분 배치나 일반 작업으로 자동 등록되지 않는다. 검증 이력이 있는 실패/취소 작업은 새 단일 작업 검사를 수행하여 재시도한다. 사용자 실제 4장 순차 생성 및 외장 모델 로딩 시험은 별도 수행한다.
+
+
+## 12. CPU/RTX smoke DB 교차 대조 (선택적 추가 검사)
+실제 smoke 실행이 정상 종료되고 해당 run 폴더의 원래 jobs.db가 닫힌 뒤 실행한다. 제출 증거 검토에는 기존 파일 검사에 --ledger를 추가한다. CPU 예시:
+
+    .\.venv\Scripts\python.exe -m studio.local_ai.smoke_review --run-dir $RunDir --source-sha $ExpectedSha --ledger
+
+RTX는 위 명령에 --rtx를 추가한다. 검사 결과 ledger_consistent=true는 단일 completed 작업, batch/job/prompt ID, 생성 시각, 설정, 관측값, 출력 경로의 상대 식별자, SQLite quick_check가 기존 검사 manifest와 맞는다는 뜻이다. 실제 추론/장치/네트워크/모델 로딩 증명은 아니며 files_consistent_only와 기존 false 검증 플래그를 유지한다. DB 원본을 SQLite로 열지 않고 제한 크기의 임시 복사본을 읽기 전용으로 검사한다. 폴더 이동 시 이전 드라이브 문자는 강제하지 않는다. WAL/SHM/journal이 남아 있거나 파일 검사 실패 시 원본과 보조 파일을 삭제하지 말고 전체 run을 보존하여 검토한다. 사용자 실제 실행 증거는 별도로 필요하다.
