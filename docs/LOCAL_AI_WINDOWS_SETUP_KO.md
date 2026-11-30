@@ -75,3 +75,11 @@ CI의 QA 빌드는 전체 회귀 성공 후 명시적 후보 빌드 마커가 �
 ## 6. 호스팅 QA 빌드 결과 (2026-11-30)
 
 [CI 46329703911](https://github.com/sebia1993/nearnights/actions/runs/46329703911)에서 소스 `c91c19de17171e40bf78997d7ba5bad073269659`의 전체 194개 테스트, Windows x64 EXE 빌드, 패키징 리소스/GUI 기동, 실행 전후 파일 SHA-256 검사가 성공했다. **실제 배포 파일은 업로드하지 않았으며 다운로드 가능한 후보는 없다.** 현재 EXE 사용 검증을 시작할 필요는 없다. 향후 권한/정책에 맞는 정확한 QA 후보 파일과 해시를 전달한 뒤 본 체크리스트를 수행한다. 상세: [호환성 기록](LOCAL_AI_COMPATIBILITY.md).
+
+
+## 7. CPU smoke 결과 파일 대조 (읽기 전용)
+실제 CPU smoke 실행 후 출력된 run 폴더와 해당 실행에 사용한 정확한 후보 SHA를 지정한다. 이 도구는 엔진을 시작하지 않고 파일을 변경하지 않는다.
+
+    .\.venv\Scripts\python.exe -m studio.local_ai.smoke_review --run-dir $RunDir --source-sha $ExpectedSha
+
+`files_consistent_only`는 cpu-smoke.json, 해당 작업의 manifest.json, image.png의 식별자·설정·관측값·SHA-256·PNG 해상도가 일치한다는 의미다. 보고서 진위, 실제 모델 로딩/추론, DB 및 로그 일치, GPU/오프라인 검증이나 릴리스 성공 증명이 아니다. 원본 DB와 로그를 함께 보존하고 사용자가 실제 실행 결과를 별도로 확인한다. 실패 시 증거 파일을 임의 수정하거나 재생성하지 말고 원본을 보존한다.

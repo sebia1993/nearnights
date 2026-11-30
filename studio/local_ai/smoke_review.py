@@ -1,0 +1,91 @@
+"""Read-only consistency review of a CPU smoke bundle, not inference attestation."""
+import argparse
+from hashlib import sha256
+from io import BytesIO
+import json
+from pathlib import Path
+import re
+import uuid
+
+from PIL import Image
+
+
+def _require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def _read(root, relative, limit):
+    path = root / relative
+    for part in (path, *path.parents):
+        if part == root:
+            break
+        _require(not part.is_symlink() and not getattr(part, 'is_junction', lambda: False)(),
+                 'Unsafe evidence path')
+    _require(path.resolve(strict=True) == path and path.is_file(), 'Unsafe evidence file')
+    with path.open('rb') as stream:
+        raw = stream.read(limit + 1)
+    _require(len(raw) <= limit, 'Evidence file exceeds limit')
+    return raw
+
+
+def _object(pairs):
+    result = {}
+    for key, value in pairs:
+        _require(key not in result, 'Duplicate JSON key')
+        result[key] = value
+    return result
+
+
+def _json(root, relative):
+    value = json.loads(_read(root, relative, 256 * 1024), object_pairs_hook=_object)
+    _require(isinstance(value, dict), 'Expected evidence object')
+    return value
+
+
+def review_cpu_smoke(directory, expected_sha):
+    _require(isinstance(expected_sha, str) and re.fullmatch(r'[0-9a-f]{40}', expected_sha), 'Expected full source SHA')
+    root = Path(directory).resolve(strict=True)
+    _require(root.is_dir(), 'Expected evidence directory')
+    try:
+        report = _json(root, 'cpu-smoke.json')
+        _require(type(report['schema']) is int and report['schema'] == 2 and report['status'] == 'cpu_smoke_observation', 'Wrong report kind')
+        source = report['source']
+        _require(source['source_sha'] == expected_sha and source['checkout_clean'] is True and source['evidence_kind'] == 'local_git_observation', 'Wrong source observation')
+        _require(report['gpu_verified'] is False and report['offline_verified'] is False and report['runtime']['profile'] == 'CPU', 'Wrong CPU observation flags')
+        job = report['job_id']
+        _require(isinstance(job, str) and re.fullmatch(r'[0-9a-f]{32}', job), 'Invalid job identifier')
+        prompt = report['prompt_id']
+        _require(isinstance(prompt, str) and str(uuid.UUID(prompt)) == prompt, 'Invalid prompt identifier')
+        req = report['request']
+        _require(all(type(req[k]) is int and req[k] == v for k, v in dict(width=512, height=512, steps=1, count=1, seed=0).items()) and type(req['cfg']) in (int, float) and req['cfg'] == 7, 'Wrong CPU smoke settings')
+        _require(report['model']['model_id'] == req['model_id'], 'Wrong model observation')
+        folder = Path('images') / job
+        manifest = _json(root, folder / 'manifest.json')
+        _require(type(manifest['schema']) is int and manifest['schema'] == 1 and manifest['status'] == 'completed' and manifest['job_id'] == job and manifest['prompt_id'] == prompt and manifest['request'] == req, 'Manifest does not match report')
+        _require(manifest['observation'] == dict(schema=1, stage='before_enqueue', runtime=report['runtime'], model=dict(report['model'], status='local_file_matched')), 'Manifest observation mismatch')
+        raw = _read(root, folder / 'image.png', 32 * 1024 * 1024)
+        digest = sha256(raw).hexdigest()
+        _require(report['output'] == dict(sha256=digest, width=512, height=512) and manifest['sha256'] == digest, 'Image digest or dimensions mismatch')
+        with Image.open(BytesIO(raw)) as image:
+            _require(image.format == 'PNG' and image.size == (512, 512) and getattr(image, 'n_frames', 1) == 1, 'Wrong image format or dimensions')
+            image.verify()
+        with Image.open(BytesIO(raw)) as image:
+            image.load()
+    except (KeyError, TypeError, OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError('Invalid or incomplete smoke bundle') from exc
+    return dict(status='files_consistent_only', source_sha=expected_sha, job_id=job,
+                image_sha256=digest, actual_inference_verified=False,
+                gpu_verified=False, offline_verified=False, release_verified=False)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--run-dir', type=Path, required=True)
+    parser.add_argument('--source-sha', required=True)
+    args = parser.parse_args()
+    print(json.dumps(review_cpu_smoke(args.run_dir, args.source_sha), indent=2))
+
+
+if __name__ == '__main__':
+    main()
