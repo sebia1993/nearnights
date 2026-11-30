@@ -107,3 +107,7 @@ runtime.lock.json은 실제 검증 전 null/미확정 상태를 유지한다. �
 - [GHSA-9fxf-4qw3-ghmr](https://github.com/pyinstaller/pyinstaller/security/advisories/GHSA-9fxf-4qw3-ghmr): 2026-08-15 공개, PyInstaller <6.22.1 권한 상승 advisory. 현재 6.11.1은 영향 버전 범위이나 조건은 privileged executable (Windows UAC-enabled 등). 현재 qa_build.py argv에는 UAC elevation flag가 없으며 실제 앱에서의 악용 가능성은 아직 미확정. 관리자 권한 실행을 피하고 수정 버전의 공식 배포/호환성, 정확한 새 핀 및 회귀·EXE 재검증을 우선 검토한다.
 - [Pillow upstream advisories](https://github.com/python-pillow/Pillow/security/advisories): native libopenjp2 관련 GHSA-78g4-xqwv-q3g8 등 검토 필요. 상세 버전 범위 및 실제 동봉 DLL은 미확인. PNG 제한만으로 모든 native 취약점이 해소되었다고 판단하지 않는다.
 - OSV API DNS 해석 실패; 자동 전체 SCA 및 동봉 바이너리 인벤토리 미실행. 보안/라이선스 완료 플래그 false 유지. 포크/원본 GitHub license metadata null 재확인; 공개 재배포 권한은 입증되지 않음. 정식/QA 공개 게시 및 메일 없음.
+
+
+### PyInstaller security update candidate — 2026-12-01 KST
+Build-only pin changes from 6.11.1 to 6.22.1 (first patched release for GHSA-9fxf-4qw3-ghmr). Other eight pins unchanged; official v6.22.1 pyproject constraints checked against them, not an actual dependency resolution test. Windows AMD64 wheel reference SHA-256 `9fe5d028023073b63c3e396e145c68a9c3382ab59889c749c4c248126d313945` from [PyPI](https://pypi.org/project/pyinstaller/6.22.1/); actual wheel download/hash not performed. Exact new Windows regression and app-only EXE build/positive/negative smoke required; old candidate cannot be reused for this change. No full dependency audit, native inventory, actual hardware or redistribution approval inferred.

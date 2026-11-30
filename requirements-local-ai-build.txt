@@ -1,5 +1,5 @@
 -r requirements-local-ai.txt
-PyInstaller==6.11.1
+PyInstaller==6.22.1
 # Exact transitive versions observed in successful Windows QA CI 46329703911.
 altgraph==0.17.5
 packaging==26.4

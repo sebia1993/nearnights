@@ -4,7 +4,7 @@ from pathlib import Path
 import struct
 
 EXE_NAME = 'NearNightsStudio-LocalAI.exe'
-BUILD_VERSIONS = {'PyInstaller': '6.11.1', 'Pillow': '12.3.0', 'websockets': '16.0'}
+BUILD_VERSIONS = {'PyInstaller': '6.22.1', 'Pillow': '12.3.0', 'websockets': '16.0'}
 RESOURCES = (
     ('blender/ai-chip/blender_blue_neon_ai_chip_v3.py', 'blender/ai-chip'),
     ('studio/blender_runner.py', 'studio'),
