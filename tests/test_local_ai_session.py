@@ -277,6 +277,36 @@ class SessionTests(unittest.TestCase):
             session._execute('enqueue_verified', (req,))
         fixture.store.enqueue.assert_not_called()
 
+    def test_verified_batch_uses_explicit_atomic_store_and_one_snapshot(self):
+        from unittest.mock import Mock, patch
+        from studio.local_ai.workflow import GenerationRequest
+        from studio.local_ai.provenance import SDXL_BASE_REFERENCE as ref
+        from test_local_ai_observations import example_observation
+
+        fixture = Fixture(self.db)
+        session = self.make_session(fixture)
+        request = GenerationRequest('test', 'test', '', ref.filename, count=4, seed=42)
+        fixture.store.enqueue_verified_batch = Mock(return_value=['a', 'b', 'c', 'd'])
+        fixture.store.enqueue = Mock()
+        proof = SimpleNamespace(model_id=ref.filename, status='local_file_matched',
+                                sha256=ref.sha256, size_bytes=ref.size_bytes)
+        execute = session._execute
+
+        def dispatch(action, args):
+            if action == 'verify_model':
+                return proof
+            if action == 'runtime_info':
+                return example_observation()['runtime']
+            return execute(action, args)
+
+        with patch.object(session, '_execute', side_effect=dispatch) as calls:
+            self.assertEqual(session._execute('enqueue_verified', (request,)), ['a', 'b', 'c', 'd'])
+            self.assertEqual(sum(c.args[0] == 'verify_model' for c in calls.call_args_list), 1)
+            self.assertEqual(sum(c.args[0] == 'runtime_info' for c in calls.call_args_list), 1)
+        fixture.store.enqueue.assert_not_called()
+        self.assertEqual(fixture.store.enqueue_verified_batch.call_args.kwargs['observation']['stage'],
+                         'before_batch_enqueue')
+
     def test_observed_retry_rechecks_model_and_runtime_without_fallback(self):
         from unittest.mock import Mock, patch
         from studio.local_ai.provenance import SDXL_BASE_REFERENCE as ref

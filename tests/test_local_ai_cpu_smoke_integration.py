@@ -186,6 +186,59 @@ class CpuSmokeEntryPointTests(unittest.TestCase):
         self.assertNotEqual(new['client_id'], original['client_id'])
         self.assertEqual(reopened.claim_next()['id'], new_id)
 
+    def test_verified_batch_persists_snapshot_and_serial_identity(self):
+        from test_local_ai_observations import example_observation
+        from studio.local_ai.workflow import GenerationRequest
+
+        store = JobStore(self.parent / 'batch.db')
+        req = GenerationRequest('test', 'test', '', self.model_id, count=4, seed=42)
+        observation = dict(example_observation(), stage='before_batch_enqueue')
+        with self.assertRaises(ValueError):
+            store.enqueue(req, observation=observation)
+        with self.assertRaises(ValueError):
+            store.enqueue_verified_batch(req, observation=example_observation())
+        self.assertEqual(store.list_jobs(), [])
+        ids = store.enqueue_verified_batch(req, observation=observation)
+        reopened = JobStore(store.db)
+        rows = reopened.list_jobs()
+        self.assertEqual([r['id'] for r in rows], ids)
+        self.assertEqual([r['request'].seed for r in rows], [42, 43, 44, 45])
+        self.assertEqual(len({r['batch_id'] for r in rows}), 1)
+        self.assertEqual(len({r['client_id'] for r in rows}), 4)
+        self.assertTrue(all(r['request'].count == 1 and r['observation'] == observation for r in rows))
+        with self.assertRaises(ValueError):
+            reopened.enqueue_verified_batch(req, observation=observation)
+        for jid in ids:
+            self.assertEqual(reopened.claim_next()['id'], jid)
+            self.assertIsNone(reopened.claim_next())
+            reopened.mark_failed(jid, 'fixture')
+        with self.assertRaises(ValueError):
+            reopened.retry(ids[0], observation=observation)
+        retry = reopened.retry(ids[0], observation=example_observation())
+        self.assertEqual(reopened.get(retry)['request'].seed, 42)
+        self.assertEqual(reopened.get(retry)['observation']['stage'], 'before_enqueue')
+        self.assertEqual(reopened.get(ids[0])['observation'], observation)
+
+    def test_verified_batch_rolls_back_on_observation_insert_failure(self):
+        import sqlite3
+        from test_local_ai_observations import example_observation
+        from studio.local_ai.workflow import GenerationRequest
+
+        store = JobStore(self.parent / 'atomic-batch.db')
+        req = GenerationRequest('test', 'test', '', self.model_id, count=4, seed=42)
+        observation = dict(example_observation(), stage='before_batch_enqueue')
+        conn = sqlite3.connect(store.db)
+        try:
+            conn.execute("""CREATE TRIGGER reject_second_observation BEFORE INSERT ON job_observations
+                          WHEN (SELECT COUNT(*) FROM job_observations) = 1
+                          BEGIN SELECT RAISE(ABORT, 'fixture failure'); END""")
+            conn.commit()
+        finally:
+            conn.close()
+        with self.assertRaises(sqlite3.IntegrityError):
+            store.enqueue_verified_batch(req, observation=observation)
+        self.assertEqual(JobStore(store.db).list_jobs(), [])
+
     def test_rtx_entry_point_links_real_ledger_png_and_review(self):
         from studio.local_ai.smoke_review import review_rtx_smoke
 

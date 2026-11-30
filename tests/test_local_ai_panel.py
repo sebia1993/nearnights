@@ -170,15 +170,23 @@ class PanelTests(unittest.TestCase):
         self.panel.poll_once()
         self.assertIn('자동 등록 없음', self.panel.status.get())
 
-    def test_verified_generation_needs_single_image_and_consent(self):
+    def test_verified_generation_needs_idle_session_and_consent(self):
         self.panel.original.insert('1.0', 'test')
         self.panel.vars['model_id'].set('base.safetensors')
-        self.panel.generate(verified=True)
-        self.panel.confirm_model.set(True)
         self.panel.vars['count'].set('4')
         self.panel.generate(verified=True)
         self.assertFalse(any(a == 'enqueue_verified' for a, _ in self.session.calls))
-        self.assertIn('1장만', self.panel.status.get())
+        self.panel.confirm_model.set(True)
+        self.panel.jobs['busy'] = {'status': 'queued'}
+        self.panel.generate(verified=True)
+        self.assertFalse(any(a == 'enqueue_verified' for a, _ in self.session.calls))
+        self.assertIn('미완료 작업', self.panel.status.get())
+        self.panel.jobs.clear()
+        self.panel.generate(verified=True)
+        self.panel.generate(verified=True)
+        calls = [args for a, args in self.session.calls if a == 'enqueue_verified']
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0].count, 4)
 
     def test_presets_and_random_start_seed_flow_into_generation_request(self):
         self.panel.original.insert('1.0', 'test')

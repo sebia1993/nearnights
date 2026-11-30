@@ -101,13 +101,32 @@ class JobStore:
             if request.count != 1:
                 raise ValueError('A pre-enqueue observation applies to one job only')
             observation = canonical_observation(observation, request.model_id)
+            if observation['stage'] != 'before_enqueue':
+                raise ValueError('Single job requires a single-job observation')
+        return self._enqueue(request, observation)
+
+    def enqueue_verified_batch(self, request: GenerationRequest, *, observation) -> list[str]:
+        """Save a single pre-batch snapshot for each job in one transaction."""
+        request = validate_request(request)
+        if request.count < 2:
+            raise ValueError('Verified batch requires 2–100 images')
+        observation = canonical_observation(observation, request.model_id)
+        if observation['stage'] != 'before_batch_enqueue':
+            raise ValueError('Verified batch requires a batch observation')
+        return self._enqueue(request, observation, require_idle=True)
+
+    def _enqueue(self, request, observation, *, require_idle=False):
         batch = uuid.uuid4().hex
         with self._write() as conn:
+            if require_idle and conn.execute(
+                    "SELECT 1 FROM jobs WHERE status IN ('queued','unknown','submitted','running') LIMIT 1").fetchone():
+                raise ValueError('Finish or cancel unfinished jobs before verified batch registration')
             ids = [self._insert(conn, replace(request, count=1, seed=request.seed+i), batch, i+1)
                    for i in range(request.count)]
             if observation is not None:
-                conn.execute('INSERT INTO job_observations (job_id,observation_json) VALUES (?,?)',
-                             (ids[0], json.dumps(observation, ensure_ascii=False, allow_nan=False)))
+                encoded = json.dumps(observation, ensure_ascii=False, allow_nan=False)
+                conn.executemany('INSERT INTO job_observations (job_id,observation_json) VALUES (?,?)',
+                                 [(job_id, encoded) for job_id in ids])
             return ids
 
     def get(self, job_id: str) -> dict:
@@ -193,6 +212,8 @@ class JobStore:
                 if row['observation_json'] is None:
                     raise ValueError('Verified retry requires an observed original job')
                 observation = canonical_observation(observation, request.model_id)
+                if observation['stage'] != 'before_enqueue':
+                    raise ValueError('Retry requires a fresh single-job observation')
             new_id = self._insert(conn, request, uuid.uuid4().hex, 1, retry_of=job_id)
             if observation is not None:
                 conn.execute('INSERT INTO job_observations (job_id,observation_json) VALUES (?,?)',

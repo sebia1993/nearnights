@@ -6,7 +6,7 @@ from .runtime_evidence import runtime_evidence
 def canonical_observation(value, model_id):
     if (not isinstance(value, dict) or set(value) != {'schema', 'stage', 'runtime', 'model'}
             or type(value['schema']) is not int or value['schema'] != 1
-            or value['stage'] != 'before_enqueue'):
+            or value['stage'] not in ('before_enqueue', 'before_batch_enqueue')):
         raise ValueError('Invalid pre-enqueue observation')
     runtime = value['runtime']
     if (not isinstance(runtime, dict) or type(runtime.get('schema')) is not int
@@ -23,4 +23,4 @@ def canonical_observation(value, model_id):
     if (not isinstance(model_id, str) or not isinstance(supplied, dict)
             or type(supplied.get('size_bytes')) is not int or supplied != model):
         raise ValueError('Model observation does not match the job and official reference')
-    return {'schema': 1, 'stage': 'before_enqueue', 'runtime': normalized, 'model': model}
+    return {'schema': 1, 'stage': value['stage'], 'runtime': normalized, 'model': model}

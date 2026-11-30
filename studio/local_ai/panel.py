@@ -104,7 +104,7 @@ class LocalAIPanel(ttk.Frame):
         actions = ttk.Frame(self)
         actions.grid(row=5, column=0, sticky='ew', pady=4)
         self.generate_button = ttk.Button(actions, text='생성 등록', command=self.generate)
-        self.verified_generate_button = ttk.Button(actions, text='공식 검사 후 1장 등록',
+        self.verified_generate_button = ttk.Button(actions, text='공식 검사 후 등록',
                                                    command=lambda: self.generate(verified=True))
         self.cancel_button = ttk.Button(actions, text='선택 취소 요청', command=self.cancel)
         self.retry_button = ttk.Button(actions, text='실패/취소 재시도', command=self.retry)
@@ -200,13 +200,13 @@ class LocalAIPanel(ttk.Frame):
             self.status.set('생성 설정 오류 · 프롬프트, 해상도, Steps, CFG, Seed, 수량을 확인하세요.')
             return
         if verified:
-            if request.count != 1 or 'retry' in self.pending or any(
+            if 'retry' in self.pending or any(
                     row['status'] not in ('completed', 'failed', 'cancelled') for row in self.jobs.values()):
-                self.status.set('공식 검사 후 등록은 미완료 작업 없이 1장만 가능합니다.')
+                self.status.set('공식 검사 후 등록은 미완료 작업이 없는 상태에서 가능합니다.')
                 return
             self.send('enqueue_verified', request)
             if 'enqueue_verified' in self.pending:
-                self.status.set('관리형 공식 SDXL 파일 재검사 및 런타임 확인 중 · 자동 재시도 없음')
+                self.status.set('관리형 공식 SDXL 파일/런타임 검사 중 · 배치 등록 전 관측 · 자동 재시도 없음')
         else:
             self.send('enqueue', request)
 
@@ -342,7 +342,7 @@ class LocalAIPanel(ttk.Frame):
                 else:
                     self.model_check.set(f'검사 시점 공식 파일 일치 · {ref.license_id} · 엔진 로딩/사용권 확인 별도')
             elif action == 'enqueue_verified':
-                self.status.set('공식 파일/런타임 관측값을 작업에 등록 · 실제 모델 로딩 및 생성 검증 별도')
+                self.status.set('등록 전 파일/런타임 관측값 저장 · 배치는 공통 시점 · 실제 모델 로딩 검증 별도')
             elif action == 'jobs':
                 self.show_jobs(result)
             elif action == 'preview':

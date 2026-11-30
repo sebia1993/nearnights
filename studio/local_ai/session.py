@@ -172,12 +172,13 @@ class LocalAISession:
             return controller.store.enqueue(*args)
         if action == 'enqueue_verified':
             from .workflow import validate_request
-            from .verified_enqueue import enqueue_verified
+            from .verified_enqueue import enqueue_verified, enqueue_verified_batch
             request = validate_request(args[0])
-            return enqueue_verified(request,
-                                    lambda model_id: self._execute('verify_model', (model_id,)),
-                                    lambda: self._execute('runtime_info', ()),
-                                    controller.store.enqueue)
+            verify = lambda model_id: self._execute('verify_model', (model_id,))
+            observe = lambda: self._execute('runtime_info', ())
+            if request.count == 1:
+                return enqueue_verified(request, verify, observe, controller.store.enqueue)
+            return enqueue_verified_batch(request, verify, observe, controller.store.enqueue_verified_batch)
         if action == 'cancel':
             return controller.cancel(*args)
         if action == 'retry':
