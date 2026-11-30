@@ -83,3 +83,12 @@ CI의 QA 빌드는 전체 회귀 성공 후 명시적 후보 빌드 마커가 �
     .\.venv\Scripts\python.exe -m studio.local_ai.smoke_review --run-dir $RunDir --source-sha $ExpectedSha
 
 `files_consistent_only`는 cpu-smoke.json, 해당 작업의 manifest.json, image.png의 식별자·설정·관측값·SHA-256·PNG 해상도가 일치한다는 의미다. 보고서 진위, 실제 모델 로딩/추론, DB 및 로그 일치, GPU/오프라인 검증이나 릴리스 성공 증명이 아니다. 원본 DB와 로그를 함께 보존하고 사용자가 실제 실행 결과를 별도로 확인한다. 실패 시 증거 파일을 임의 수정하거나 재생성하지 말고 원본을 보존한다.
+
+
+## 8. RTX 사용자 검증용 소스 CLI (1024×1024, 20 steps, 1장)
+
+실제 검증 후보의 정확한 SHA 및 위 사전 준비를 사용한다. 모델 사용권에 동의한 경우에만 실행한다. RTX 프로필은 CPU와 별도의 새 실행 폴더/DB를 사용한다.
+
+    .\.venv\Scripts\python.exe -m studio.local_ai.cpu_smoke --rtx --source-sha $ExpectedSha --runtime-root $RuntimeRoot --model-root $ModelRoot --evidence-dir $EvidenceRoot --port 8189 --timeout 3600 --accept-model-license
+
+보고된 NVIDIA RTX CUDA 장치가 없으면 작업 등록 전 실패한다. 성공 시 rtx-smoke.json, 실제 PNG, manifest 및 jobs.db를 보존한다. GPU/오프라인 검증 플래그는 자동 통과 처리하지 않는다. 실제 Windows 11/RTX, 드라이버, GPU 사용률 및 peak RAM/VRAM, 실행 중 네트워크 차단 조건은 사용자가 별도로 확인한다. 오프라인 검증을 위해 OS 네트워크 설정을 자동 변경하지 않는다. CPU 증거 대조 도구는 RTX 보고서에 적용하지 않는다. 실제 실행 및 최종 QA 후보 연결은 아직 검증 대기다.

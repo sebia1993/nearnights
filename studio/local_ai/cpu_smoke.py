@@ -10,18 +10,19 @@ def _idle(client):
     return not queue['queue_running'] and not queue['queue_pending']
 
 
-def exercise_cpu_smoke(runtime, controller, request, *, observe, verify, read,
-                       check, consent, timeout=3600):
-    """Run one fixed request using an empty ledger and an owned CPU engine.
+def _exercise_smoke(runtime, controller, request, *, observe, verify, read,
+                    check, consent, timeout=3600, profile):
+    """Run one fixed request using an empty ledger and an owned engine.
 
     The caller holds the worker lease and configuration binding. Observations
     alone cannot establish installation integrity or network isolation.
     Uncertain work is retained, never resubmitted or forcibly interrupted.
     """
-    if consent is not True or runtime.config.managed is not True or runtime.config.profile != 'CPU':
-        raise ValueError('Explicit license consent and a managed CPU runtime are required')
-    if (request.width, request.height, request.steps, request.count, request.seed, request.cfg) != (512, 512, 1, 1, 0, 7.0):
-        raise ValueError('Expected fixed CPU smoke parameters')
+    if consent is not True or runtime.config.managed is not True or runtime.config.profile != profile:
+        raise ValueError(f'Explicit license consent and a managed {profile} runtime are required')
+    size, steps = (512, 1) if profile == 'CPU' else (1024, 20)
+    if (request.width, request.height, request.steps, request.count, request.seed, request.cfg) != (size, size, steps, 1, 0, 7.0):
+        raise ValueError(f'Expected fixed {profile} smoke parameters')
     if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 86400:
         raise ValueError('Invalid smoke timeout')
     if controller.store.list_jobs() or runtime.owns_process():
@@ -34,8 +35,12 @@ def exercise_cpu_smoke(runtime, controller, request, *, observe, verify, read,
             raise ValueError('Smoke requires an owned idle engine')
         check()
         observed = observe()
-        if observed.get('profile') != 'CPU':
-            raise ValueError('CPU runtime observation required')
+        if observed.get('profile') != profile:
+            raise ValueError(f'{profile} runtime observation required')
+        if profile == 'GPU' and not any(d.get('type') == 'cuda' and 'nvidia' in d.get('name', '').lower()
+                                        and 'rtx' in d.get('name', '').lower()
+                                        for d in observed.get('devices', [])):
+            raise ValueError('NVIDIA RTX CUDA runtime observation required')
         model = verify(request.model_id)
         if model.get('model_id') != request.model_id:
             raise ValueError('Model evidence belongs to a different checkpoint')
@@ -56,10 +61,10 @@ def exercise_cpu_smoke(runtime, controller, request, *, observe, verify, read,
                 if row['request'] != request or not row['prompt_id']:
                     raise ValueError('Smoke result does not match request')
                 output = read(job_id)
-                if (output.get('width'), output.get('height')) != (512, 512):
+                if (output.get('width'), output.get('height')) != (size, size):
                     raise ValueError('Unexpected smoke output size')
                 check()
-                evidence = {'schema': 1, 'status': 'cpu_smoke_observation',
+                evidence = {'schema': 1, 'status': 'cpu_smoke_observation' if profile == 'CPU' else 'rtx_smoke_observation',
                             'runtime': observed, 'model': model, 'request': asdict(request),
                             'job_id': job_id, 'prompt_id': row['prompt_id'], 'output': output,
                             'elapsed_seconds': round(time.monotonic() - start, 3),
@@ -67,10 +72,10 @@ def exercise_cpu_smoke(runtime, controller, request, *, observe, verify, read,
                             'offline_verified': False, 'gpu_verified': False}
                 break
             if row['status'] in ('failed', 'cancelled'):
-                raise RuntimeError('CPU smoke job did not complete')
+                raise RuntimeError(f'{profile} smoke job did not complete')
             time.sleep(min(1, max(0, deadline - time.monotonic())))
         else:
-            raise TimeoutError('CPU smoke deadline reached; retain engine and ledger for recovery')
+            raise TimeoutError(f'{profile} smoke deadline reached; retain engine and ledger for recovery')
     finally:
         # Only stop our own process when every ledger job is terminal and the
         # engine queue is idle. If any check fails, leave it for reconciliation.
@@ -84,7 +89,20 @@ def exercise_cpu_smoke(runtime, controller, request, *, observe, verify, read,
     return evidence
 
 
-def run_cpu_smoke(config, evidence_parent, model_id, *, source_sha, consent=False, timeout=3600):
+
+def exercise_cpu_smoke(runtime, controller, request, *, observe, verify, read,
+                       check, consent, timeout=3600):
+    return _exercise_smoke(runtime, controller, request, observe=observe, verify=verify,
+                           read=read, check=check, consent=consent, timeout=timeout, profile='CPU')
+
+
+def exercise_rtx_smoke(runtime, controller, request, *, observe, verify, read,
+                       check, consent, timeout=3600):
+    return _exercise_smoke(runtime, controller, request, observe=observe, verify=verify,
+                           read=read, check=check, consent=consent, timeout=timeout, profile='GPU')
+
+
+def _run_smoke(config, evidence_parent, model_id, *, source_sha, consent=False, timeout=3600, profile):
     """Real-engine entry point: no model download, no existing ledger reuse."""
     from pathlib import Path
     from tempfile import mkdtemp
@@ -105,8 +123,8 @@ def run_cpu_smoke(config, evidence_parent, model_id, *, source_sha, consent=Fals
     from .source_evidence import source_evidence
     from .workflow import GenerationRequest, validate_request
 
-    if consent is not True or config.managed is not True or config.profile != 'CPU':
-        raise ValueError('Explicit license consent and a managed CPU runtime are required')
+    if consent is not True or config.managed is not True or config.profile != profile:
+        raise ValueError(f'Explicit license consent and a managed {profile} runtime are required')
     source_root = Path(__file__).resolve().parents[2]
     source_before = source_evidence(source_root, source_sha)
     config = validate_runtime(config)
@@ -115,10 +133,12 @@ def run_cpu_smoke(config, evidence_parent, model_id, *, source_sha, consent=Fals
         raise ValueError('Select an existing local evidence directory')
     if parent.is_relative_to(source_root):
         raise ValueError('Select an evidence directory outside the source checkout')
+    size, steps = (512, 1) if profile == 'CPU' else (1024, 20)
+    kind = 'cpu' if profile == 'CPU' else 'rtx'
     request = validate_request(GenerationRequest('A red cube on a white table',
                                'A red cube on a white table', '', model_id,
-                               width=512, height=512, steps=1, count=1, seed=0))
-    run = Path(mkdtemp(prefix='nearnights-cpu-smoke-', dir=parent))
+                               width=size, height=size, steps=steps, count=1, seed=0))
+    run = Path(mkdtemp(prefix=f'nearnights-{kind}-smoke-', dir=parent))
     output = run / 'images'
     output.mkdir()
     config = replace(config, output=output)
@@ -141,8 +161,9 @@ def run_cpu_smoke(config, evidence_parent, model_id, *, source_sha, consent=Fals
     with WorkerLease(store.db):
         binding = SessionBinding(store.db, config)
         binding.bind()
-        evidence = exercise_cpu_smoke(runtime, controller, request,
-                                      observe=lambda: runtime_evidence(runtime.probe(), 'CPU'),
+        exercise = exercise_cpu_smoke if profile == 'CPU' else exercise_rtx_smoke
+        evidence = exercise(runtime, controller, request,
+                                      observe=lambda: runtime_evidence(runtime.probe(), profile),
                                       verify=verify, read=read, check=binding.check,
                                       consent=consent, timeout=timeout)
         binding.check()
@@ -151,16 +172,27 @@ def run_cpu_smoke(config, evidence_parent, model_id, *, source_sha, consent=Fals
             raise ValueError('Source or host observation changed during smoke; retain run files')
         evidence['schema'] = 2
         evidence['source'] = source_after
-        with (run / 'cpu-smoke.json').open('x', encoding='utf-8') as stream:
+        with (run / f'{kind}-smoke.json').open('x', encoding='utf-8') as stream:
             json.dump(evidence, stream, ensure_ascii=False, allow_nan=False, indent=2)
-    return run / 'cpu-smoke.json'
+    return run / f'{kind}-smoke.json'
+
+
+def run_cpu_smoke(config, evidence_parent, model_id, *, source_sha, consent=False, timeout=3600):
+    return _run_smoke(config, evidence_parent, model_id, source_sha=source_sha,
+                      consent=consent, timeout=timeout, profile='CPU')
+
+
+def run_rtx_smoke(config, evidence_parent, model_id, *, source_sha, consent=False, timeout=3600):
+    return _run_smoke(config, evidence_parent, model_id, source_sha=source_sha,
+                      consent=consent, timeout=timeout, profile='GPU')
 
 
 def main():
     import argparse
     from pathlib import Path
 
-    parser = argparse.ArgumentParser(description='Observe one real local SDXL CPU smoke image (not a release gate).')
+    parser = argparse.ArgumentParser(description='Observe one real local SDXL CPU or RTX smoke image (not a release gate).')
+    parser.add_argument('--rtx', action='store_true', help='Explicit RTX CUDA 1024px/20-step observation; default CPU.')
     parser.add_argument('--source-sha', required=True, help='Exact expected clean source checkout commit (40 lowercase hex).')
     parser.add_argument('--runtime-root', type=Path, required=True)
     parser.add_argument('--evidence-dir', type=Path, required=True)
@@ -172,9 +204,10 @@ def main():
                         help='Confirm you have reviewed and accepted the selected model license.')
     args = parser.parse_args()
     from .config import RuntimeConfig
-    config = RuntimeConfig(args.runtime_root, args.port, 'CPU', True,
+    config = RuntimeConfig(args.runtime_root, args.port, 'GPU' if args.rtx else 'CPU', True,
                            args.evidence_dir, args.model_root)
-    print(run_cpu_smoke(config, args.evidence_dir, args.model,
+    run = run_rtx_smoke if args.rtx else run_cpu_smoke
+    print(run(config, args.evidence_dir, args.model,
                         source_sha=args.source_sha, consent=args.accept_model_license, timeout=args.timeout))
 
 
