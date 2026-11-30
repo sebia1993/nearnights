@@ -99,10 +99,15 @@ jobs:
           if ((Get-Item -LiteralPath $exe).Length -ne $manifest.file.size_bytes) { throw 'Wrong EXE size' }
           if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $manifest.file.sha256) { throw 'Wrong EXE checksum' }
           foreach ($flag in @('--smoke-local-ai-resources', '--smoke-gui')) {
-            $p = Start-Process -FilePath $exe -ArgumentList $flag -Wait -PassThru
+            $arguments = @($flag)
+            if ($flag -eq '--smoke-local-ai-resources') { $arguments += @('--expected-source-sha', $env:GITHUB_SHA) }
+            $p = Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "$flag failed: $($p.ExitCode)" }
             Write-Output "$flag passed for candidate $env:GITHUB_SHA"
           }
+          $wrongSha = if ($env:GITHUB_SHA -eq ('0' * 40)) { '1' * 40 } else { '0' * 40 }
+          $negative = Start-Process -FilePath $exe -ArgumentList @('--smoke-local-ai-resources', '--expected-source-sha', $wrongSha) -Wait -PassThru
+          if ($negative.ExitCode -eq 0) { throw 'Frozen candidate accepted the wrong source SHA' }
           if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $manifest.file.sha256) { throw 'EXE changed during smoke' }
           Get-Content -LiteralPath (Join-Path $env:QA_DIST 'QA_BUILD.json')
           Write-Output 'Hosted build and launch observations only. Actual CPU/RTX/offline/Blender render and physical Windows 11 checks remain pending.'

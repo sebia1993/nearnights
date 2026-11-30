@@ -77,6 +77,7 @@ def build_qa(source_sha, output_parent):
     import sys
     from tempfile import mkdtemp
     from .source_evidence import source_evidence
+    from .build_identity import write_build_identity, read_build_identity
     from .build_dependencies import inspect_build_dependencies
 
     if (sys.platform != 'win32' or struct.calcsize('P') != 8 or
@@ -92,7 +93,11 @@ def build_qa(source_sha, output_parent):
     if parent.is_relative_to(root):
         raise ValueError('Choose a build output parent outside the source checkout')
     run = Path(mkdtemp(prefix='nearnights-local-ai-qa-', dir=parent))
-    subprocess.run(build_command(root, run, sys.executable), cwd=root, check=True, timeout=1800)
+    argv = build_command(root, run, sys.executable)
+    identity = write_build_identity(run, source_sha)
+    argv[-1:-1] = ['--add-data', f'{identity}:studio/local_ai']
+    subprocess.run(argv, cwd=root, check=True, timeout=1800)
+    read_build_identity(run, source_sha)
     dist = run / 'dist'
     exe = dist / EXE_NAME
     if set(dist.iterdir()) != {exe}:

@@ -5,7 +5,7 @@ import sys
 from studio.core import Batch, Settings, png_dimensions
 
 
-def smoke_local_ai_resources():
+def smoke_local_ai_resources(expected_source_sha=None):
     """Source/frozen app resources only; never start or contact an AI engine."""
     import json
     from io import BytesIO
@@ -13,6 +13,12 @@ def smoke_local_ai_resources():
     from websockets.sync.client import connect
     from studio.core import SCRIPT, RUNNER
     from studio.local_ai.workflow import TEMPLATE, GenerationRequest, build_workflow, validate_workflow
+
+    if getattr(sys, 'frozen', False):
+        from studio.local_ai.build_identity import read_build_identity
+        read_build_identity(TEMPLATE.parent.parent, expected_source_sha)
+    elif expected_source_sha is not None:
+        raise ValueError('Expected a frozen QA candidate for source identity check')
 
     if not SCRIPT.is_file() or not RUNNER.is_file() or not callable(connect):
         raise RuntimeError('Missing packaged application resource')
@@ -36,14 +42,17 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--smoke-gui", action="store_true")
     parser.add_argument("--smoke-local-ai-resources", action="store_true")
+    parser.add_argument("--expected-source-sha", help="Expected embedded SHA for frozen resource smoke")
     parser.add_argument("--smoke-render", action="store_true")
     parser.add_argument("--blender")
     parser.add_argument("--output")
     parser.add_argument("--percent", type=int, default=25)
     parser.add_argument("--palette", default="cyan")
     args = parser.parse_args()
+    if args.expected_source_sha is not None and not args.smoke_local_ai_resources:
+        parser.error('--expected-source-sha requires --smoke-local-ai-resources')
     if args.smoke_local_ai_resources:
-        smoke_local_ai_resources()
+        smoke_local_ai_resources(args.expected_source_sha)
         return
     if args.smoke_render:
         if not args.blender or not args.output:

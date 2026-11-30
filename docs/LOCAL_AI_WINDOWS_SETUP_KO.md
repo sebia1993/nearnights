@@ -117,3 +117,17 @@ rtx-smoke.json, manifest 및 실제 PNG의 SHA-256, 1024×1024 해상도, 20 ste
     .\.venv\Scripts\python.exe -m studio.local_ai.smoke_review --run-dir $RunDir --source-sha $ExpectedSha --ledger
 
 RTX는 위 명령에 --rtx를 추가한다. 검사 결과 ledger_consistent=true는 단일 completed 작업, batch/job/prompt ID, 생성 시각, 설정, 관측값, 출력 경로의 상대 식별자, SQLite quick_check가 기존 검사 manifest와 맞는다는 뜻이다. 실제 추론/장치/네트워크/모델 로딩 증명은 아니며 files_consistent_only와 기존 false 검증 플래그를 유지한다. DB 원본을 SQLite로 열지 않고 제한 크기의 임시 복사본을 읽기 전용으로 검사한다. 폴더 이동 시 이전 드라이브 문자는 강제하지 않는다. WAL/SHM/journal이 남아 있거나 파일 검사 실패 시 원본과 보조 파일을 삭제하지 말고 전체 run을 보존하여 검토한다. 사용자 실제 실행 증거는 별도로 필요하다.
+
+
+## QA EXE 소스 식별 확인 (새 후보부터)
+
+Windows PowerShell에서 후보 파일 및 CI 기록의 정확한 40자리 SHA를 사용한다. 예시 경로/값은 실제 후보 정보로 바꾼다. 
+
+```powershell
+$sha = '실제 후보의 40자리 소스 SHA'
+$p = Start-Process -FilePath '.\NearNightsStudio-LocalAI.exe' -ArgumentList @('--smoke-local-ai-resources','--expected-source-sha',$sha) -Wait -PassThru
+$p.ExitCode
+Get-FileHash -LiteralPath '.\NearNightsStudio-LocalAI.exe' -Algorithm SHA256
+```
+
+종료코드 0 및 배포 기록의 EXE SHA-256 일치를 각각 확인한다. 이 식별값은 빌드에 포함된 자체 선언으로 서명된 증명이 아니며 실제 GPU/CPU 추론, 오프라인, 모델 로딩 또는 배포 권한을 인증하지 않는다. 기존 호스팅 EXE에는 새 식별 기능이 없으며 현재 다운로드 가능한 후보는 없다.
