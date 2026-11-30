@@ -169,7 +169,15 @@ class LocalAISession:
         if action == 'jobs':
             return controller.store.list_jobs()
         if action == 'enqueue':
-            return controller.store.enqueue(*args)
+            # Production sessions have a validated RuntimeConfig. Legacy test
+            # adapters without one keep their pre-observation contract.
+            if getattr(self._runtime, 'config', None) is None:
+                return controller.store.enqueue(*args)
+            from .workflow import validate_request
+            from .observations import ordinary_observation
+            request = validate_request(args[0])
+            observation = ordinary_observation(request, lambda: self._execute('runtime_info', ()))
+            return controller.store.enqueue(request, observation=observation)
         if action == 'enqueue_verified':
             from .workflow import validate_request
             from .verified_enqueue import enqueue_verified, enqueue_verified_batch
@@ -189,12 +197,18 @@ class LocalAISession:
             return recheck_unknown(controller, *args)
         if action == 'retry':
             row = controller.store.get(args[0])
-            if 'observation' in row:
+            if row.get('observation', {}).get('model', {}).get('status') == 'local_file_matched':
                 from .verified_enqueue import retry_verified
                 return retry_verified(row,
                                       lambda model_id: self._execute('verify_model', (model_id,)),
                                       lambda: self._execute('runtime_info', ()),
                                       controller.retry)
+            if getattr(self._runtime, 'config', None) is not None:
+                if row['status'] not in ('failed', 'cancelled'):
+                    raise ValueError('Only definite failed or cancelled jobs can be retried')
+                from .observations import ordinary_observation
+                observation = ordinary_observation(row['request'], lambda: self._execute('runtime_info', ()))
+                return controller.retry(*args, observation=observation)
             return controller.retry(*args)
         if action == 'preview':
             from .results import preview_result

@@ -345,6 +345,9 @@ class LocalAIPanel(ttk.Frame):
                 if action == 'enqueue_verified':
                     self.status.set('공식 검사 후 등록 실패 · 관리형 모드, 파일 해시 및 런타임 확인 · 자동 등록 없음')
                     continue
+                if action == 'enqueue':
+                    self.status.set('등록 실패 · 엔진 연결 및 런타임 정보 확인 · 자동 등록 없음')
+                    continue
                 if action in ('preview', 'export'):
                     self.status.set('이미지 확인/내보내기 실패 · 파일, 경로 및 기존 파일 충돌 확인')
                     continue
@@ -370,6 +373,8 @@ class LocalAIPanel(ttk.Frame):
                     self.model_check.set(f'검사 시점 공식 파일 일치 · {ref.license_id} · 엔진 로딩/사용권 확인 별도')
             elif action == 'enqueue_verified':
                 self.status.set('등록 전 파일/런타임 관측값 저장 · 배치는 공통 시점 · 실제 모델 로딩 검증 별도')
+            elif action == 'enqueue':
+                self.status.set('등록 전 런타임 관측값 저장 · 모델 해시/사용권/로딩 미검증')
             elif action == 'jobs':
                 self.show_jobs(result)
             elif action == 'preview':

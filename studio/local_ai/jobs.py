@@ -99,11 +99,12 @@ class JobStore:
     def enqueue(self, request: GenerationRequest, *, observation=None) -> list[str]:
         request = validate_request(request)
         if observation is not None:
-            if request.count != 1:
-                raise ValueError('A pre-enqueue observation applies to one job only')
             observation = canonical_observation(observation, request.model_id)
-            if observation['stage'] != 'before_enqueue':
-                raise ValueError('Single job requires a single-job observation')
+            stage = 'before_enqueue' if request.count == 1 else 'before_batch_enqueue'
+            if observation['stage'] != stage:
+                raise ValueError('Observation stage does not match generation count')
+            if request.count != 1 and observation['model']['status'] != 'not_verified':
+                raise ValueError('Use the explicit verified batch registration path')
         return self._enqueue(request, observation)
 
     def enqueue_verified_batch(self, request: GenerationRequest, *, observation) -> list[str]:
@@ -112,8 +113,9 @@ class JobStore:
         if request.count < 2:
             raise ValueError('Verified batch requires 2–100 images')
         observation = canonical_observation(observation, request.model_id)
-        if observation['stage'] != 'before_batch_enqueue':
-            raise ValueError('Verified batch requires a batch observation')
+        if (observation['stage'] != 'before_batch_enqueue' or
+                observation['model']['status'] != 'local_file_matched'):
+            raise ValueError('Verified batch requires a matched local file observation')
         return self._enqueue(request, observation, require_idle=True)
 
     def _enqueue(self, request, observation, *, require_idle=False):
@@ -213,13 +215,18 @@ class JobStore:
             row = self._read(conn, job_id)
             if row['status'] not in ('failed', 'cancelled'):
                 raise ValueError('Only definite failed or cancelled jobs can be retried')
-            request = self._decode(row)['request']
+            original = self._decode(row)
+            request = original['request']
+            previous = original.get('observation')
+            if previous is not None and observation is None:
+                raise ValueError('Observed retry requires fresh evidence')
             if observation is not None:
-                if row['observation_json'] is None:
-                    raise ValueError('Verified retry requires an observed original job')
                 observation = canonical_observation(observation, request.model_id)
                 if observation['stage'] != 'before_enqueue':
                     raise ValueError('Retry requires a fresh single-job observation')
+                previous_status = previous['model']['status'] if previous else 'not_verified'
+                if observation['model']['status'] != previous_status:
+                    raise ValueError('Retry cannot change the model evidence class')
             new_id = self._insert(conn, request, uuid.uuid4().hex, 1, retry_of=job_id)
             if observation is not None:
                 conn.execute('INSERT INTO job_observations (job_id,observation_json) VALUES (?,?)',
