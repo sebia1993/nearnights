@@ -1,12 +1,12 @@
 """Validate sampler progress; binary previews and foreign prompts are ignored."""
-import json
+from .engine_json import decode_engine_object
 
 
 def parse_progress(message, prompt_id):
     if not isinstance(message, str) or len(message) > 65536 or not prompt_id:
         return None
     try:
-        event = json.loads(message)
+        event = decode_engine_object(message)
         data = event['data']
         if event['type'] != 'progress' or data['prompt_id'] != prompt_id or str(data['node']) != '5':
             return None

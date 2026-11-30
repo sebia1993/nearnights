@@ -270,6 +270,12 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(len(self.engine.posts), 1)
         self.assertEqual(len(self.output.saved), 1)
 
+    def test_duplicate_or_deep_progress_json_is_ignored(self):
+        pid = str(uuid.uuid4())
+        raw = '{"type":"progress","data":{"prompt_id":"'+pid+'","node":"5","value":1,"value":4,"max":20}}'
+        self.assertIsNone(parse_progress(raw, pid))
+        self.assertIsNone(parse_progress('{"data":'+'['*10000+'0'+']'*10000+'}', pid))
+
     def test_progress_events_filter_prompt_and_validate_counts(self):
         pid = str(uuid.uuid4())
         data = {'type': 'progress', 'data': {'prompt_id': pid, 'node': '5', 'value': 4, 'max': 20}}

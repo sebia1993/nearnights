@@ -42,7 +42,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path.path.startswith('/history/'):
             self.reply(200, {})
         elif path.path == '/queue':
-            self.reply(200, {'queue_running': [], 'queue_pending': []})
+            if self.server.mode == 'duplicate_queue':
+                self.reply(200, b'{"queue_running":[],"queue_pending":[1],"queue_pending":[]}')
+            else:
+                self.reply(200, {'queue_running': [], 'queue_pending': []})
         elif path.path == '/view':
             self.server.image_query = parse_qs(path.query)
             self.reply(200, b'\x89PNG\r\n\x1a\nfixture', 'image/png')
@@ -53,6 +56,8 @@ class Handler(BaseHTTPRequestHandler):
         self.server.posts.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
         if self.path == '/queue':
             self.reply(200, b'')
+        elif self.server.mode == 'duplicate_submit':
+            self.reply(200, ('{"prompt_id":"'+self.server.prompt_id+'","prompt_id":"'+str(uuid.uuid4())+'"}').encode())
         elif self.server.mode == 'reject':
             self.reply(400, {'error': {'message': 'invalid input'}})
         elif self.server.mode == 'ambiguous':
@@ -104,6 +109,17 @@ class ClientTests(unittest.TestCase):
             self.server.mode = mode
             with self.subTest(mode=mode), self.assertRaises(EngineError):
                 self.client.system_stats()
+
+    def test_ambiguous_queue_json_rejected(self):
+        self.server.mode = 'duplicate_queue'
+        with self.assertRaises(EngineError):
+            self.client.queue()
+
+    def test_duplicate_submit_response_is_unknown_without_retry(self):
+        self.server.mode = 'duplicate_submit'
+        with self.assertRaises(SubmissionUnknown):
+            self.client.submit(self.workflow, self.client_id)
+        self.assertEqual(len(self.server.posts), 1)
 
     def test_invalid_address_and_file_reference(self):
         for port in ('https://example.com', 0, True, 65536):

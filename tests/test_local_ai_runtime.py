@@ -14,6 +14,7 @@ from studio.local_ai.runtime import RuntimeController
 
 class FixtureHandler(BaseHTTPRequestHandler):
     valid = True
+    duplicate = False
     def do_GET(self):
         data = {"system": {"comfyui_version": "fixture"}, "devices": [{"type": "cpu", "name": "fixture"}]}
         if self.path == "/object_info":
@@ -23,7 +24,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
             return
         if not self.valid:
             data = {"unrelated": "not a ComfyUI server"}
-        body = json.dumps(data).encode()
+        body = (b'{"system":{},"system":{"comfyui_version":"fixture"},"devices":[{"type":"cpu"}]}'
+                if self.duplicate else json.dumps(data).encode())
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -108,6 +110,11 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             controller.stop()
         self.assertEqual(controller.probe()["devices"][0]["type"], "cpu")
+
+    def test_duplicate_runtime_identity_is_rejected(self):
+        self.server.RequestHandlerClass = type("DuplicateHandler", (FixtureHandler,), {"duplicate": True})
+        with self.assertRaises(RuntimeError):
+            RuntimeController(self.config(managed=False)).probe()
 
     def test_wrong_service_is_rejected(self):
         self.server.RequestHandlerClass = type("BadHandler", (FixtureHandler,), {"valid": False})

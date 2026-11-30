@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 import uuid
 
 from .config import HOST
+from .engine_json import decode_engine_object
 from .models import checkpoint_names, relative_name
 from .runtime import REQUIRED_NODES
 from .workflow import validate_workflow
@@ -65,10 +66,7 @@ class ComfyClient:
                 return raw
             if empty_ok and not raw:
                 return {}
-            data = json.loads(raw)
-            if not isinstance(data, dict):
-                raise ValueError('Expected JSON object')
-            return data
+            return decode_engine_object(raw)
         except (OSError, HTTPException, ValueError) as exc:
             if submitting:
                 raise SubmissionUnknown('Prompt submission result is unknown; reconcile before retry') from exc

@@ -1,6 +1,5 @@
 """Loopback-only discovery and ownership-limited ComfyUI process lifecycle."""
 from http.client import HTTPConnection, HTTPException
-import json
 from pathlib import Path
 import os
 import socket
@@ -11,6 +10,8 @@ import uuid
 
 from .config import (HOST, RuntimeConfig, create_managed_model_paths, data_directory,
                      runtime_command, validate_runtime)
+
+from .engine_json import decode_engine_object
 
 REQUIRED_NODES = frozenset(("CheckpointLoaderSimple", "CLIPTextEncode",
                             "EmptyLatentImage", "KSampler", "VAEDecode", "SaveImage"))
@@ -35,10 +36,7 @@ class RuntimeController:
             raw = response.read(MAX_RESPONSE + 1)
             if len(raw) > MAX_RESPONSE:
                 raise RuntimeError("로컬 엔진 응답 크기 초과")
-            value = json.loads(raw)
-            if not isinstance(value, dict):
-                raise RuntimeError("로컬 엔진 응답 형식 오류")
-            return value
+            return decode_engine_object(raw)
         except (OSError, HTTPException, ValueError) as exc:
             raise RuntimeError("로컬 ComfyUI 연결 또는 응답 실패") from exc
         finally:
