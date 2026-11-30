@@ -156,6 +156,30 @@ class PanelTests(unittest.TestCase):
         self.assertEqual([x for x in self.session.calls if x[0] == 'enqueue'], [('enqueue', (request,))])
         self.assertFalse(self.session.pending['enqueue'].done())
 
+    def test_explicit_verified_generation_blocks_duplicate_and_close(self):
+        self.panel.original.insert('1.0', 'test')
+        self.panel.vars['model_id'].set('base.safetensors')
+        self.panel.confirm_model.set(True)
+        self.panel.generate(verified=True)
+        self.panel.generate()
+        self.panel.disconnect()
+        self.assertEqual(sum(a == 'enqueue_verified' for a, _ in self.session.calls), 1)
+        self.assertFalse(any(a in ('enqueue', 'close') for a, _ in self.session.calls))
+        self.assertEqual(str(self.panel.generate_button['state']), 'disabled')
+        self.session.pending['enqueue_verified'].set_exception(ValueError('bad model'))
+        self.panel.poll_once()
+        self.assertIn('자동 등록 없음', self.panel.status.get())
+
+    def test_verified_generation_needs_single_image_and_consent(self):
+        self.panel.original.insert('1.0', 'test')
+        self.panel.vars['model_id'].set('base.safetensors')
+        self.panel.generate(verified=True)
+        self.panel.confirm_model.set(True)
+        self.panel.vars['count'].set('4')
+        self.panel.generate(verified=True)
+        self.assertFalse(any(a == 'enqueue_verified' for a, _ in self.session.calls))
+        self.assertIn('1장만', self.panel.status.get())
+
     def test_presets_and_random_start_seed_flow_into_generation_request(self):
         self.panel.original.insert('1.0', 'test')
         self.panel.vars['model_id'].set('base.safetensors')

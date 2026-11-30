@@ -104,9 +104,11 @@ class LocalAIPanel(ttk.Frame):
         actions = ttk.Frame(self)
         actions.grid(row=5, column=0, sticky='ew', pady=4)
         self.generate_button = ttk.Button(actions, text='생성 등록', command=self.generate)
+        self.verified_generate_button = ttk.Button(actions, text='공식 검사 후 1장 등록',
+                                                   command=lambda: self.generate(verified=True))
         self.cancel_button = ttk.Button(actions, text='선택 취소 요청', command=self.cancel)
         self.retry_button = ttk.Button(actions, text='실패/취소 재시도', command=self.retry)
-        for button in (self.generate_button, self.cancel_button, self.retry_button):
+        for button in (self.generate_button, self.verified_generate_button, self.cancel_button, self.retry_button):
             button.pack(side='left', padx=(0, 6))
         table = ttk.Frame(self)
         table.grid(row=6, column=0, sticky='nsew')
@@ -135,7 +137,7 @@ class LocalAIPanel(ttk.Frame):
 
     def verify_model(self):
         model_id = self.vars['model_id'].get()
-        if model_id not in self.models or 'verify_model' in self.pending:
+        if model_id not in self.models or 'verify_model' in self.pending or 'enqueue_verified' in self.pending:
             return
         if any(row['status'] not in ('completed', 'failed', 'cancelled') for row in self.jobs.values()) or 'enqueue' in self.pending or 'retry' in self.pending:
             self.model_check.set('미완료 작업이 없는 상태에서 검사하세요.')
@@ -175,7 +177,7 @@ class LocalAIPanel(ttk.Frame):
         self._buttons()
 
     def send(self, action, *args):
-        if not self.session or self.session.state != 'ready' or action in self.pending or 'close' in self.pending or 'verify_model' in self.pending:
+        if not self.session or self.session.state != 'ready' or action in self.pending or 'close' in self.pending or 'verify_model' in self.pending or 'enqueue_verified' in self.pending:
             return
         try:
             self.pending[action] = self.session.submit(action, *args)
@@ -183,8 +185,8 @@ class LocalAIPanel(ttk.Frame):
             self.status.set('명령 접수 실패 · 세션 상태 확인')
         self._buttons()
 
-    def generate(self):
-        if 'verify_model' in self.pending or 'enqueue' in self.pending or not self.session or self.session.state != 'ready' or 'close' in self.pending:
+    def generate(self, *, verified=False):
+        if 'verify_model' in self.pending or 'enqueue_verified' in self.pending or 'enqueue' in self.pending or not self.session or self.session.state != 'ready' or 'close' in self.pending:
             return
         fields = {k: v.get() for k, v in self.vars.items()}
         if fields['model_id'] not in self.models or not self.confirm_model.get():
@@ -197,7 +199,16 @@ class LocalAIPanel(ttk.Frame):
         except (ValueError, TypeError):
             self.status.set('생성 설정 오류 · 프롬프트, 해상도, Steps, CFG, Seed, 수량을 확인하세요.')
             return
-        self.send('enqueue', request)
+        if verified:
+            if request.count != 1 or 'retry' in self.pending or any(
+                    row['status'] not in ('completed', 'failed', 'cancelled') for row in self.jobs.values()):
+                self.status.set('공식 검사 후 등록은 미완료 작업 없이 1장만 가능합니다.')
+                return
+            self.send('enqueue_verified', request)
+            if 'enqueue_verified' in self.pending:
+                self.status.set('관리형 공식 SDXL 파일 재검사 및 런타임 확인 중 · 자동 재시도 없음')
+        else:
+            self.send('enqueue', request)
 
     def selected(self):
         selection = self.tree.selection()
@@ -236,7 +247,7 @@ class LocalAIPanel(ttk.Frame):
             self.send('export', row['id'], dest)
 
     def disconnect(self):
-        if 'verify_model' in self.pending:
+        if 'verify_model' in self.pending or 'enqueue_verified' in self.pending:
             self.status.set('모델 파일 검사 완료 후 연결을 종료하세요.')
             return
         self.send('close')
@@ -251,11 +262,14 @@ class LocalAIPanel(ttk.Frame):
         return False
 
     def _buttons(self):
-        ready = self.session is not None and self.session.state == 'ready' and 'close' not in self.pending and 'verify_model' not in self.pending and not self.exit_locked
+        ready = self.session is not None and self.session.state == 'ready' and 'close' not in self.pending and 'verify_model' not in self.pending and 'enqueue_verified' not in self.pending and not self.exit_locked
         connectable = self.launch is None and (self.session is None or self.session.join()) and not self.exit_locked
         row = self.selected()
         completed = ready and row and row['status'] == 'completed'
         self.verify_button.configure(state='normal' if ready and self.vars['model_id'].get() in self.models and not any(r['status'] not in ('completed', 'failed', 'cancelled') for r in self.jobs.values()) and 'enqueue' not in self.pending and 'retry' not in self.pending else 'disabled')
+        self.verified_generate_button.configure(state='normal' if ready and bool(self.models)
+            and 'enqueue' not in self.pending and 'retry' not in self.pending
+            and not any(r['status'] not in ('completed', 'failed', 'cancelled') for r in self.jobs.values()) else 'disabled')
         self.preview_button.configure(state='normal' if completed and 'preview' not in self.pending else 'disabled')
         self.export_button.configure(state='normal' if completed and 'export' not in self.pending else 'disabled')
         for button, enabled in ((self.connect_button, connectable), (self.close_button, ready), (self.models_button, ready and 'models' not in self.pending), (self.generate_button, ready and bool(self.models) and 'enqueue' not in self.pending), (self.cancel_button, ready and row and row['status'] in ('queued', 'unknown', 'submitted', 'running') and not row['cancel_requested'] and 'cancel' not in self.pending), (self.retry_button, ready and row and row['status'] in ('failed', 'cancelled') and 'retry' not in self.pending)):
@@ -299,6 +313,9 @@ class LocalAIPanel(ttk.Frame):
                 if action == 'verify_model':
                     self.model_check.set('검사 실패 · 관리형 모드, 모델 경로, 파일 크기/해시 확인')
                     continue
+                if action == 'enqueue_verified':
+                    self.status.set('공식 검사 후 등록 실패 · 관리형 모드, 파일 해시 및 런타임 확인 · 자동 등록 없음')
+                    continue
                 if action in ('preview', 'export'):
                     self.status.set('이미지 확인/내보내기 실패 · 파일, 경로 및 기존 파일 충돌 확인')
                     continue
@@ -322,6 +339,8 @@ class LocalAIPanel(ttk.Frame):
                     self.model_check.set('선택 변경 또는 검증 결과 불일치 · 다시 검사하세요.')
                 else:
                     self.model_check.set(f'검사 시점 공식 파일 일치 · {ref.license_id} · 엔진 로딩/사용권 확인 별도')
+            elif action == 'enqueue_verified':
+                self.status.set('공식 파일/런타임 관측값을 작업에 등록 · 실제 모델 로딩 및 생성 검증 별도')
             elif action == 'jobs':
                 self.show_jobs(result)
             elif action == 'preview':

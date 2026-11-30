@@ -14,7 +14,7 @@ class LocalAISession:
     keep the session alive until close has completed; there is no forced stop.
     """
 
-    _ARITY = {'models': 0, 'runtime_info': 0, 'verify_model': 1, 'jobs': 0, 'enqueue': 1, 'cancel': 1, 'retry': 1, 'preview': 1, 'export': 2, 'close': 0}
+    _ARITY = {'models': 0, 'runtime_info': 0, 'verify_model': 1, 'jobs': 0, 'enqueue': 1, 'enqueue_verified': 1, 'cancel': 1, 'retry': 1, 'preview': 1, 'export': 2, 'close': 0}
     _TERMINAL = frozenset(('completed', 'failed', 'cancelled'))
 
     def __init__(self, worker, runtime):
@@ -170,6 +170,14 @@ class LocalAISession:
             return controller.store.list_jobs()
         if action == 'enqueue':
             return controller.store.enqueue(*args)
+        if action == 'enqueue_verified':
+            from .workflow import validate_request
+            from .verified_enqueue import enqueue_verified
+            request = validate_request(args[0])
+            return enqueue_verified(request,
+                                    lambda model_id: self._execute('verify_model', (model_id,)),
+                                    lambda: self._execute('runtime_info', ()),
+                                    controller.store.enqueue)
         if action == 'cancel':
             return controller.cancel(*args)
         if action == 'retry':

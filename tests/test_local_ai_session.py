@@ -244,6 +244,38 @@ class SessionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'configuration'):
             session._execute('runtime_info', ())
 
+    def test_verified_enqueue_uses_fresh_managed_proof_and_runtime(self):
+        from unittest.mock import Mock, patch
+        from studio.local_ai.workflow import GenerationRequest
+        from studio.local_ai.provenance import SDXL_BASE_REFERENCE as ref
+        fixture = Fixture(self.db)
+        session = self.make_session(fixture)
+        fixture.runtime.config = SimpleNamespace(managed=True, profile='CPU')
+        fixture.runtime.probe = Mock(return_value={
+            'system': {'os': 'nt', 'comfyui_version': '0.3.99', 'python_version': '3.12.10',
+                       'pytorch_version': '2.8.0', 'ram_total': 32, 'ram_free': 16},
+            'devices': [{'type': 'cpu', 'name': 'cpu', 'index': None,
+                         'vram_total': 32, 'vram_free': 16}],
+        })
+        req = GenerationRequest(prompt_original='test', prompt_effective='test', negative='',
+                                model_id='base.safetensors', width=512, height=512,
+                                steps=1, cfg=7, seed=0, count=1)
+        row = SimpleNamespace(model_id=req.model_id, status='local_candidate')
+        proof = SimpleNamespace(model_id=req.model_id, status='local_file_matched',
+                                sha256=ref.sha256, size_bytes=ref.size_bytes)
+        fixture.store.enqueue = Mock(return_value=['job'])
+        with patch('studio.local_ai.models.inventory', return_value=[row]), \
+                patch('studio.local_ai.provenance.verify_official_sdxl', return_value=proof) as verify:
+            self.assertEqual(session._execute('enqueue_verified', (req,)), ['job'])
+        verify.assert_called_once_with(row)
+        fixture.runtime.probe.assert_called_once_with()
+        self.assertEqual(fixture.store.enqueue.call_args.kwargs['observation']['model']['sha256'], ref.sha256)
+        fixture.store.enqueue.reset_mock()
+        fixture.runtime.config.managed = False
+        with self.assertRaisesRegex(ValueError, 'managed mode'):
+            session._execute('enqueue_verified', (req,))
+        fixture.store.enqueue.assert_not_called()
+
     def test_unknown_job_blocks_close(self):
         fixture = Fixture(self.db)
         fixture.rows.append({'id': 'uncertain', 'status': 'unknown'})
