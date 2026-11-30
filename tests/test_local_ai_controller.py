@@ -322,5 +322,35 @@ class ControllerTests(unittest.TestCase):
         self.assertIsNone(parse_progress(b'preview bytes', pid))
 
 
+
+    def test_unidentifiable_queue_row_blocks_cancellation_until_corrected(self):
+        job = self.store.enqueue(self.request)[0]
+        self.ctrl.run_pending()
+        pid = self.store.get(job)['prompt_id']
+        self.engine.pending.append([0, None])
+        self.ctrl.cancel(job)
+        self.ctrl.reconcile()
+        self.ctrl.run_pending()
+        self.assertEqual(self.store.get(job)['status'], 'unknown')
+        self.assertEqual(self.engine.deletes, [])
+        self.assertEqual(len(self.engine.posts), 1)
+        self.engine.pending.pop()
+        self.ctrl.reconcile()
+        self.assertEqual(self.engine.deletes, [pid])
+
+    def test_unidentifiable_queue_row_blocks_history_until_corrected(self):
+        job = self.store.enqueue(self.request)[0]
+        self.ctrl.run_pending()
+        self.engine.finish()
+        self.engine.running.append({})
+        self.ctrl.reconcile()
+        self.assertEqual(self.store.get(job)['status'], 'unknown')
+        self.assertEqual(self.output.saved, [])
+        self.engine.running.clear()
+        self.ctrl.reconcile()
+        self.assertEqual(self.store.get(job)['status'], 'completed')
+        self.assertEqual(len(self.engine.posts), 1)
+        self.assertEqual(len(self.output.saved), 1)
+
 if __name__ == '__main__':
     unittest.main()
