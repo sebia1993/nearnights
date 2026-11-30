@@ -183,6 +183,21 @@ class ControllerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.ctrl.retry(job)
 
+    def test_manual_unknown_recheck_recovers_existing_job_without_post(self):
+        from studio.local_ai.unknown_recovery import recheck_unknown
+        job = self.store.enqueue(self.request)[0]
+        self.engine.lose_response = True
+        self.ctrl.run_pending()
+        self.engine.offline = True
+        self.assertEqual(recheck_unknown(self.ctrl, job)['status'], 'unknown')
+        self.assertEqual(len(self.engine.posts), 1)
+        self.engine.offline = False
+        self.engine.finish()
+        self.assertEqual(recheck_unknown(self.ctrl, job)['status'], 'completed')
+        self.assertEqual(len(self.engine.posts), 1)
+        with self.assertRaises(ValueError):
+            recheck_unknown(self.ctrl, job)
+
     def test_lost_connection_keeps_known_prompt_and_recovers(self):
         job = self.store.enqueue(self.request)[0]
         self.ctrl.run_pending()

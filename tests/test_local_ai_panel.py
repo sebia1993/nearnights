@@ -240,6 +240,28 @@ class PanelTests(unittest.TestCase):
             self.panel.show_jobs([])
             self.assertEqual(self.panel.batch_summary.get(), '작업 선택 시 배치별 진행률 표시')
 
+    def test_unknown_recheck_selection_and_guidance(self):
+        row = dict(id='a', status='unknown', cancel_requested=False,
+                   error='Engine connection lost; awaiting reconciliation',
+                   request=SimpleNamespace(seed=7, steps=20))
+        self.panel.show_jobs([row, dict(row, id='b', status='failed')])
+        self.panel.tree.selection_set('a')
+        self.panel._selection_changed()
+        self.assertIn('연결', self.panel.recovery_status.get())
+        self.assertEqual(str(self.panel.recheck_button['state']), 'normal')
+        self.panel.recheck_unknown()
+        self.panel.recheck_unknown()
+        self.assertEqual([x for x in self.session.calls if x[0] == 'recheck_unknown'],
+                         [('recheck_unknown', ('a',))])
+        self.assertEqual(str(self.panel.recheck_button['state']), 'disabled')
+        self.session.pending['recheck_unknown'].set_result(row)
+        self.panel.poll_once()
+        self.assertFalse(any(a in ('retry', 'enqueue') for a, _ in self.session.calls))
+        self.panel.tree.selection_set('b')
+        self.panel._selection_changed()
+        self.assertEqual(self.panel.recovery_status.get(), '')
+        self.assertEqual(str(self.panel.recheck_button['state']), 'disabled')
+
     def test_cancel_and_retry_only_allowed_states(self):
         job = dict(id='a', status='unknown', cancel_requested=False, request=SimpleNamespace(seed=7, steps=20))
         self.panel.show_jobs([job, dict(job, id='b', status='failed')])

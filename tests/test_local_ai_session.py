@@ -110,6 +110,23 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(len({tid for _, tid in fixture.calls}), 1)
         self.assertNotEqual(fixture.calls[0][1], get_ident())
 
+    def test_unknown_recheck_runs_on_lease_owned_worker(self):
+        fixture = Fixture(self.db)
+        fixture.rows.append({'id': 'uncertain', 'status': 'unknown'})
+        fixture.controller._active = lambda: fixture.rows[0]
+        def reconcile():
+            fixture.record('reconcile')
+            fixture.rows[0]['status'] = 'completed'
+        fixture.controller.reconcile = reconcile
+        session = self.make_session(fixture)
+        session.start()
+        self.wait_state(session, 'ready')
+        self.assertEqual(session.submit('recheck_unknown', 'uncertain').result(timeout=5)['status'], 'completed')
+        calls = [tid for name, tid in fixture.calls if name == 'reconcile']
+        self.assertEqual(len(calls), 1)
+        self.assertNotEqual(calls[0], get_ident())
+        session.submit('close').result(timeout=5)
+
     def test_close_refuses_unfinished_work_and_does_not_stop_shared_engine(self):
         fixture = Fixture(self.db, managed=False)
         session = self.make_session(fixture)
