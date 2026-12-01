@@ -3,7 +3,7 @@ from importlib.metadata import PackageNotFoundError, distribution
 
 # Hosted baseline 46329703911; PyInstaller security update to 6.22.1 pending QA.
 BUILD_DEPENDENCY_PINS = {
-    'Pillow': '12.3.0',
+    'Pillow': '13.0.0',
     'websockets': '16.0',
     'PyInstaller': '6.22.1',
     'altgraph': '0.17.5',
