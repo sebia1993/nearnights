@@ -27,7 +27,8 @@ def create_session():
     store = JobStore(data_directory() / 'jobs.db')
     client = ComfyClient(config.port, endpoint_owner=runtime.owns_endpoint if config.managed else None)
     controller = JobController(client, store, runtime, OutputStore(config.output))
-    session = LocalAISession(JobWorker(controller, ProgressTransport(config.port)), runtime)
+    transport = ProgressTransport(config.port, endpoint_owner=runtime.owns_endpoint if config.managed else None)
+    session = LocalAISession(JobWorker(controller, transport), runtime)
     session.start()
     return session
 

@@ -11,9 +11,12 @@ from .lease import WorkerLease
 
 class ProgressTransport:
     """Owned by one worker thread, never by Tk. No external URL or proxy."""
-    def __init__(self, port: int):
+    def __init__(self, port: int, *, endpoint_owner=None):
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError('Invalid local port')
+        if endpoint_owner is not None and not callable(endpoint_owner):
+            raise ValueError('Invalid endpoint ownership check')
+        self._endpoint_owner = endpoint_owner
         self.port = port
         self._connection = None
         self._client_id = None
@@ -27,12 +30,20 @@ class ProgressTransport:
             except (OSError, WebSocketException, TimeoutError):
                 pass
 
+    def _check_owner(self):
+        if self._endpoint_owner is None or self._endpoint_owner() is True:
+            return True
+        self.close()
+        return False
+
     def poll(self, client_id: str, consume) -> bool:
         """Read at most eight messages per tick. A loss never changes a job state."""
         if not isinstance(client_id, str) or str(uuid.UUID(client_id)) != client_id:
             raise ValueError('Invalid client identifier')
         if self._client_id != client_id:
             self.close()
+        if not self._check_owner():
+            return False
         if self._connection is None:
             try:
                 self._connection = connect(
@@ -43,12 +54,16 @@ class ProgressTransport:
             except (OSError, WebSocketException, TimeoutError):
                 return False
         for _ in range(8):
+            if not self._check_owner():
+                return False
             try:
                 message = self._connection.recv(timeout=0.05)
             except TimeoutError:
-                return True
+                return self._check_owner()
             except (OSError, WebSocketException):
                 self.close()
+                return False
+            if not self._check_owner():
                 return False
             if isinstance(message, str) and len(message) <= 65536:
                 consume(message)
