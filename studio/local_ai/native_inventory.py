@@ -19,29 +19,38 @@ def native_inventory(archive):
     seen = set()
     total = 0
     for raw_name, entry in archive.toc.items():
-        _, stored, size, _, kind = entry
+        _, stored, size, compression, kind = entry
         name = raw_name.replace('\\', '/')
-        if kind != 'b' and PurePosixPath(name).suffix.lower() not in NATIVE_SUFFIXES:
+        native_suffix = PurePosixPath(name).suffix.lower() in NATIVE_SUFFIXES
+        if kind != 'b' and not native_suffix:
             continue
         if (len(name) > 1024 or any(not part or part in ('.', '..') or
                 part.endswith((' ', '.')) for part in name.split('/')) or
                 any(ord(char) < 32 or char in ':<>"|?*' for char in name) or
                 name.casefold() in seen):
             raise ValueError('Unsafe or duplicate native archive member')
-        if not 0 < size <= MAX_MEMBER or not 0 < stored <= MAX_MEMBER:
-            raise ValueError('Invalid native archive member size')
+        # PyInstaller also uses 'b' for DATA with executable permission.
+        # A zero-byte such member is evidence, not a native library.
+        empty_data = kind == 'b' and not native_suffix and size == 0
+        valid_empty = empty_data and ((compression == 0 and stored == 0) or
+                                      (compression == 1 and 0 < stored <= MAX_MEMBER))
+        if not (valid_empty or (0 < size <= MAX_MEMBER and 0 < stored <= MAX_MEMBER)):
+            raise ValueError(f'Invalid native archive member size: {name!r} '
+                             f'kind={kind!r} stored={stored} size={size} compression={compression}')
         total += size
         if total > MAX_TOTAL:
             raise ValueError('Native archive inventory exceeds size budget')
         seen.add(name.casefold())
-        selected.append((name, raw_name, size))
-    if not selected:
-        raise ValueError('No native archive members found')
+        selected.append((name, raw_name, size, empty_data))
+    if not any(size > 0 for _, _, size, _ in selected):
+        raise ValueError('No nonempty native archive members found')
     result = []
-    for name, raw_name, size in sorted(selected, key=lambda item: item[0].casefold()):
+    for name, raw_name, size, empty_data in sorted(selected, key=lambda item: item[0].casefold()):
         data = archive.extract(raw_name)
         if not isinstance(data, bytes) or len(data) != size:
             raise ValueError('Native archive member size mismatch')
-        result.append({'name': name, 'size_bytes': size,
-                       'sha256': sha256(data).hexdigest()})
+        row = {'name': name, 'size_bytes': size, 'sha256': sha256(data).hexdigest()}
+        if empty_data:
+            row.update(archive_kind='b', classification='empty_non_native_suffix_member')
+        result.append(row)
     return result
