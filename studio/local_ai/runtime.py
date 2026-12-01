@@ -130,6 +130,10 @@ class RuntimeController:
             while time.monotonic() < deadline:
                 if not self.owns_process():
                     raise RuntimeError(f"ComfyUI 실행 종료. 로그: {self.log_path}")
+                # A running child is not proof it owns the selected port.
+                if not self.owns_endpoint():
+                    time.sleep(0.25)
+                    continue
                 try:
                     stats = self.probe()
                 except RuntimeError:
@@ -138,8 +142,10 @@ class RuntimeController:
                 self._check_device(stats)
                 if not self.owns_process():
                     raise RuntimeError("ComfyUI 실행 프로세스가 종료되었습니다.")
+                if not self.owns_endpoint():
+                    raise RuntimeError("ComfyUI 로컬 포트 소유권을 확인할 수 없습니다.")
                 return
-            raise RuntimeError(f"ComfyUI 시작 시간 초과. 로그: {self.log_path}")
+            raise RuntimeError(f"ComfyUI 시작 또는 포트 소유권 확인 시간 초과. 로그: {self.log_path}")
         except BaseException:
             self._stop_owned()
             raise

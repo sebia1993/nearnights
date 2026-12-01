@@ -152,7 +152,7 @@ class RuntimeTests(unittest.TestCase):
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         controller = RuntimeController(self.config(port=port))
-        with patch("studio.local_ai.runtime.subprocess.Popen") as spawn, patch.object(controller, "probe", return_value={"system": {}, "devices": [{"type": "cpu"}]}):
+        with patch("studio.local_ai.runtime.subprocess.Popen") as spawn, patch.object(controller, "owns_endpoint", return_value=True), patch.object(controller, "probe", return_value={"system": {}, "devices": [{"type": "cpu"}]}):
             proc = spawn.return_value
             proc.poll.return_value = None
             controller.start()
@@ -180,7 +180,7 @@ class RuntimeTests(unittest.TestCase):
             port = sock.getsockname()[1]
         controller = RuntimeController(self.config(port=port, checkpoint_root=models),
                                        data_dir=self.root / 'app-data')
-        with patch("studio.local_ai.runtime.subprocess.Popen") as spawn, patch.object(controller, "probe", return_value={"system": {}, "devices": [{"type": "cpu"}]}):
+        with patch("studio.local_ai.runtime.subprocess.Popen") as spawn, patch.object(controller, "owns_endpoint", return_value=True), patch.object(controller, "probe", return_value={"system": {}, "devices": [{"type": "cpu"}]}):
             spawn.return_value.poll.return_value = None
             controller.start()
             try:
