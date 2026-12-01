@@ -11,6 +11,7 @@ import zlib
 
 from PIL import Image
 from .storage_guard import DirectoryIdentity, StagedOutput
+from .export_io import write_exclusive
 from .observations import canonical_observation
 from .output_manifest import SOURCE_FIELDS, decode_output_manifest
 from .client import MAX_IMAGE, prompt_uuid
@@ -181,17 +182,12 @@ class OutputStore:
         dest = Path(dest).expanduser().absolute()
         if dest.suffix.lower() not in ('.jpg', '.jpeg') or not dest.parent.is_dir():
             raise ValueError('Select an existing export folder and JPEG filename')
-        dest = dest.parent.resolve() / dest.name
+        parent = dest.parent.resolve(strict=True)
+        if str(parent.anchor).startswith(('\\\\', '//')):
+            raise ValueError('Select a local export directory')
+        guard = DirectoryIdentity(parent)
+        dest = parent / dest.name
         stream = BytesIO()
         image.save(stream, format='JPEG', quality=quality)
-        # Exclusive create: never overwrite the original or an existing export.
-        with dest.open('xb') as file:
-            try:
-                file.write(stream.getvalue())
-                file.flush()
-                os.fsync(file.fileno())
-            except BaseException:
-                file.close()
-                dest.unlink(missing_ok=True)
-                raise
-        return dest
+        self._check_root()
+        return write_exclusive(guard, dest, stream.getvalue())

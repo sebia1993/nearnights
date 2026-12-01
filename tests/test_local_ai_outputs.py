@@ -63,6 +63,16 @@ class OutputTests(unittest.TestCase):
             self.store.export_jpeg(path, export)
         self.assertEqual(path.read_bytes(), png)
 
+    def test_direct_jpeg_export_failed_sync_cleans_owned_file(self):
+        path = self.store.save(self.job, self.png, self.metadata)
+        dest = self.root / 'copy.jpg'
+        with patch('studio.local_ai.export_io.os.fsync', side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                self.store.export_jpeg(path, dest)
+        self.assertFalse(dest.exists())
+        self.assertEqual(path.read_bytes(), self.png)
+        self.assertEqual(self.store.export_jpeg(path, dest), dest.resolve())
+
     def test_bad_png_or_wrong_dimensions_never_publish(self):
         for invalid in (b'\x89PNG\r\n\x1a\n', self.png[:-12], self.png + b'trailing', png_bytes((64, 64)), self.png[:40]+b'broken'+self.png[46:]):
             with self.subTest(length=len(invalid)), self.assertRaises(ValueError):

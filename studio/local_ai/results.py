@@ -4,10 +4,10 @@ from hashlib import sha256
 from io import BytesIO
 import os
 from pathlib import Path
-import stat
 
 from PIL import Image
 from .storage_guard import DirectoryIdentity
+from .export_io import write_exclusive
 
 MAX_PNG = 32 * 1024 * 1024
 
@@ -45,15 +45,6 @@ def preview_result(store, outputs, job_id):
     return ResultPreview(job_id, request.model_id, request.seed, request.width, request.height, stream.getvalue())
 
 
-def _file_identity(path):
-    if path.is_symlink() or path.resolve(strict=True) != path:
-        raise OSError('Export path changed')
-    info = path.stat()
-    if not stat.S_ISREG(info.st_mode) or not info.st_ino:
-        raise OSError('Export file identity unavailable')
-    return info.st_dev, info.st_ino
-
-
 def _write_payload(stream, payload):
     stream.write(payload)
     stream.flush()
@@ -83,26 +74,7 @@ def export_result(store, outputs, job_id, dest):
         stream = BytesIO()
         image.save(stream, format='JPEG', quality=95)
         payload = stream.getvalue()
-    identity = None
-    guard.check()
-    try:
-        with dest.open('xb') as stream:
-            identity = _file_identity(dest)
-            _write_payload(stream, payload)
-        guard.check()
-        if _file_identity(dest) != identity:
-            raise OSError('Export file replaced')
-    except BaseException:
-        # Do not remove files from a replaced directory or an uncertain path.
-        if identity is not None:
-            try:
-                guard.check()
-                if _file_identity(dest) == identity:
-                    dest.unlink()
-            except OSError:
-                pass
-        raise
-    return dest
+    return write_exclusive(guard, dest, payload, writer=_write_payload)
 
 
 def show_preview(parent, result):
