@@ -124,6 +124,28 @@ class OutputTests(unittest.TestCase):
             self.store.export_jpeg(path, self.root / 'bad.jpg')
         self.assertFalse((self.root / 'bad.jpg').exists())
 
+    def test_invalid_published_manifest_blocks_preview_export_and_recovery(self):
+        path = self.store.save(self.job, self.png, self.metadata)
+        manifest_path = path.with_name('manifest.json')
+        original = manifest_path.read_bytes()
+        value = json.loads(original)
+        for raw in (json.dumps(dict(value, schema=True)),
+                    json.dumps(dict(value, sampler='other')),
+                    json.dumps(dict(value, saved_at='bad')),
+                    json.dumps(value)[:-1] + ',"schema":1}'):
+            with self.subTest(raw=raw):
+                manifest_path.write_text(raw, encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    self.store.thumbnail(path)
+                with self.assertRaises(ValueError):
+                    self.store.export_jpeg(path, self.root / 'bad.jpg')
+                with self.assertRaises(ValueError):
+                    self.store.save(self.job, self.png, self.metadata)
+                self.assertFalse((self.root / 'bad.jpg').exists())
+                self.assertEqual(path.read_bytes(), self.png)
+        manifest_path.write_bytes(original)
+        self.assertEqual(self.store.save(self.job, self.png, self.metadata), path)
+
     def test_gallery_only_reads_verified_completed_ledger_entries(self):
         ledger = JobStore(Path(self.temp.name) / 'jobs.db')
         job = ledger.enqueue(self.request)[0]

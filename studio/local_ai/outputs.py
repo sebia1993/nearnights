@@ -12,6 +12,7 @@ import zlib
 from PIL import Image
 from .storage_guard import DirectoryIdentity, StagedOutput
 from .observations import canonical_observation
+from .output_manifest import SOURCE_FIELDS, decode_output_manifest
 from .client import MAX_IMAGE, prompt_uuid
 from .workflow import GenerationRequest, job_hex, validate_request
 
@@ -19,7 +20,6 @@ MAX_METADATA = 256 * 1024
 MAX_THUMBNAIL = 2 * 1024 * 1024
 THUMBNAIL_EDGE = 320
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
-SOURCE_FIELDS = {'job_id', 'batch_id', 'prompt_id', 'request', 'created_at'}
 
 
 def _bounded_read(path, limit):
@@ -123,9 +123,7 @@ class OutputStore:
         folder = self._folder(path.parent.name)
         if path != folder / 'image.png':
             raise ValueError('Image is outside the expected job folder')
-        manifest = json.loads(_bounded_read(folder / 'manifest.json', MAX_METADATA))
-        if not isinstance(manifest, dict) or manifest.get('schema') != 1 or manifest.get('status') != 'completed':
-            raise ValueError('Invalid output manifest')
+        manifest = decode_output_manifest(_bounded_read(folder / 'manifest.json', MAX_METADATA))
         fields = SOURCE_FIELDS | ({'observation'} if 'observation' in manifest else set())
         meta, expected = _canonical_metadata(folder.name, {k: manifest.get(k) for k in fields})
         raw = _bounded_read(path, MAX_IMAGE)
