@@ -83,3 +83,45 @@ class SmokeLedgerReviewTests(unittest.TestCase):
         self.db.unlink()
         with self.assertRaises(ValueError):
             review_smoke_ledger(self.root, self.manifest)
+
+    def test_json_type_mismatch_rejected(self):
+        for key, value in (('count', True), ('seed', False), ('seed', 0.0)):
+            with self.subTest(key=key, value=value):
+                self.change('UPDATE jobs SET request_json=?', (json.dumps(dict(self.req, **{key: value})),))
+                with self.assertRaises(ValueError):
+                    review_smoke_ledger(self.root, self.manifest)
+        self.change('UPDATE jobs SET request_json=?', (json.dumps(self.req),))
+        self.change('UPDATE job_observations SET observation_json=?', (json.dumps(dict(self.observation, schema=True)),))
+        with self.assertRaises(ValueError):
+            review_smoke_ledger(self.root, self.manifest)
+
+    def test_nonfinite_json_rejected_even_when_both_records_match(self):
+        self.req['cfg'] = float('inf')
+        self.change('UPDATE jobs SET request_json=?', (json.dumps(self.req),))
+        with self.assertRaises(ValueError):
+            review_smoke_ledger(self.root, self.manifest)
+
+    def test_ledger_change_after_snapshot_rejected(self):
+        from unittest.mock import patch
+        from studio.local_ai import ledger_review
+        original = ledger_review._snapshot
+        with patch.object(ledger_review, '_snapshot', side_effect=changed_once(original, self)):
+            with self.assertRaisesRegex(ValueError, 'Ledger changed during review'):
+                review_smoke_ledger(self.root, self.manifest)
+        conn = sqlite3.connect(self.db)
+        try:
+            self.assertEqual(conn.execute('SELECT status FROM jobs').fetchone(), ('unknown',))
+        finally:
+            conn.close()
+
+
+def changed_once(original, case):
+    first = True
+    def snapshot(root):
+        nonlocal first
+        raw = original(root)
+        if first:
+            first = False
+            case.change('UPDATE jobs SET status=?', ('unknown',))
+        return raw
+    return snapshot

@@ -26,7 +26,12 @@ def _json_object(raw):
     _require(isinstance(raw, str) and len(raw) <= 256 * 1024, 'Invalid ledger JSON size')
     value = json.loads(raw, object_pairs_hook=pairs)
     _require(isinstance(value, dict), 'Expected ledger JSON object')
+    json.dumps(value, allow_nan=False)  # Reject non-finite values, including exponent overflow.
     return value
+
+
+def _same_json(left, right):
+    return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(right, sort_keys=True, allow_nan=False)
 
 
 def _snapshot(root):
@@ -84,10 +89,11 @@ def review_smoke_ledger(directory, manifest):
                 _require(len(rows) == len(observations) == 1, 'Expected one isolated smoke job and observation')
                 job, batch, prompt, request, ordinal, status, cancel, retry, output, error, created = rows[0]
                 _require((job, batch, prompt, created) == (manifest['job_id'], manifest['batch_id'], manifest['prompt_id'], manifest['created_at']), 'Ledger identity mismatch')
-                _require((ordinal, status, cancel, retry, error) == (1, 'completed', 0, None, None), 'Ledger is not a completed smoke job')
-                _require(_json_object(request) == manifest['request'], 'Ledger request mismatch')
-                _require(observations[0][0] == job and _json_object(observations[0][1]) == manifest['observation'], 'Ledger observation mismatch')
+                _require(type(ordinal) is int and type(cancel) is int and (ordinal, status, cancel, retry, error) == (1, 'completed', 0, None, None), 'Ledger is not a completed smoke job')
+                _require(_same_json(_json_object(request), manifest['request']), 'Ledger request mismatch')
+                _require(observations[0][0] == job and _same_json(_json_object(observations[0][1]), manifest['observation']), 'Ledger observation mismatch')
                 _require(isinstance(output, str) and any(p.is_absolute() and '..' not in p.parts and p.parts[-3:] == ('images', job, 'image.png') for p in (PureWindowsPath(output), PurePosixPath(output))), 'Ledger output identity mismatch')
+        _require(_snapshot(root) == raw, 'Ledger changed during review')
     except (OSError, sqlite3.Error, KeyError, TypeError) as exc:
         raise ValueError('Invalid or incomplete closed smoke ledger') from exc
     return {'ledger_consistent': True}

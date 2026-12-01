@@ -167,3 +167,6 @@ POST 응답 또는 복구 중 다른 로컬 작업에 이미 연결된 Prompt ID
     .\.venv\Scripts\python.exe -m studio.local_ai.batch_review --ledger-dir $LedgerDir --output-root $OutputRoot --first-seed 42
 
 출력 JSON의 `batch_files_consistent_only`는 정확히 네 개 completed 원작업, 증가 seed, 동일 배치 설정/공식 파일 관측, manifest/PNG/썸네일 해시와 실제 디코딩의 일치만 의미합니다. 실제 엔진 직렬 실행·RTX/CPU 추론·오프라인·후보 SHA·릴리스 검증 증거는 별도로 제출합니다. 출력 JSON과 원래 작업 DB, 로그, 각 이미지/manifest/썸네일을 보존하며 원본을 변경하지 않습니다. 현재 다운로드 가능한 QA EXE가 없으므로 실제 사용자 검증은 아직 대기입니다.
+
+### 닫힌 CPU/RTX 작업 DB 검토 보강
+검토 도구는 manifest와 DB JSON의 데이터 타입까지 대조하고 비유한 숫자를 거부하며 검사 직후 DB의 닫힌 스냅샷을 다시 확인합니다. 검토 중 DB 변경 또는 보조 파일이 생기면 성공으로 처리하지 않습니다. 원본과 로그를 보존하고 정상 종료한 테스트 폴더에서 다시 검사합니다. 이는 파일 일치 검사이며 실제 생성 검증은 별도입니다.
