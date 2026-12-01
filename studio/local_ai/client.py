@@ -35,29 +35,41 @@ def prompt_uuid(value):
 
 
 class ComfyClient:
-    def __init__(self, port: int = 8188, *, timeout: float = 10):
+    def __init__(self, port: int = 8188, *, timeout: float = 10, endpoint_owner=None):
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError('Invalid local port')
         if type(timeout) not in (int, float) or not 0 < timeout <= 60:
             raise ValueError('Invalid timeout')
         self.port = port
         self.timeout = timeout
+        if endpoint_owner is not None and not callable(endpoint_owner):
+            raise ValueError('Invalid endpoint ownership check')
+        self._endpoint_owner = endpoint_owner
+
+    def _check_owner(self, *, submitting=False):
+        if self._endpoint_owner is not None and self._endpoint_owner() is not True:
+            if submitting:
+                raise SubmissionUnknown('Managed endpoint ownership lost after submission; reconcile before retry')
+            raise EngineError('Managed endpoint ownership is not confirmed')
 
     def _request(self, method, path, payload=None, *, image=False, submitting=False, empty_ok=False):
         body = None if payload is None else json.dumps(payload, ensure_ascii=False, allow_nan=False).encode('utf-8')
         headers = {'Accept': 'image/png' if image else 'application/json'}
         if body is not None:
             headers['Content-Type'] = 'application/json; charset=utf-8'
+        self._check_owner()  # No request sent: failure here is definite.
         conn = HTTPConnection(HOST, self.port, timeout=self.timeout)
         try:
             conn.request(method, path, body=body, headers=headers)
             response = conn.getresponse()
+            self._check_owner(submitting=submitting)
             if response.status != 200:
                 if submitting and response.status not in (400, 422):
                     raise SubmissionUnknown(f'Uncertain prompt submission (HTTP {response.status})')
                 raise EngineError(f'ComfyUI request rejected (HTTP {response.status})')
             limit = MAX_IMAGE if image else MAX_JSON
             raw = response.read(limit + 1)
+            self._check_owner(submitting=submitting)
             if len(raw) > limit:
                 raise ValueError('Response exceeds size limit')
             if image:

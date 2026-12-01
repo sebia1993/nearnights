@@ -67,6 +67,10 @@ class JobController:
             if self._active() is not None:
                 self.reconcile()
                 return
+            # Preserve queued work while the managed engine has no proven listener.
+            if (getattr(getattr(self.runtime, 'config', None), 'managed', False) is True
+                    and not self.runtime.owns_endpoint()):
+                return
             job = self.store.claim_next()
             if job is None:
                 return

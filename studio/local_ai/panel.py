@@ -25,7 +25,8 @@ def create_session():
         raise ValueError('Save Local AI settings first')
     runtime = RuntimeController(config)
     store = JobStore(data_directory() / 'jobs.db')
-    controller = JobController(ComfyClient(config.port), store, runtime, OutputStore(config.output))
+    client = ComfyClient(config.port, endpoint_owner=runtime.owns_endpoint if config.managed else None)
+    controller = JobController(client, store, runtime, OutputStore(config.output))
     session = LocalAISession(JobWorker(controller, ProgressTransport(config.port)), runtime)
     session.start()
     return session

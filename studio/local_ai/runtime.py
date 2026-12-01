@@ -30,6 +30,8 @@ class RuntimeController:
         self._cancel_source = None
 
     def _get_json(self, path):
+        if self.config.managed and not self.owns_endpoint():
+            raise RuntimeError("ComfyUI 로컬 포트 소유권을 확인할 수 없습니다.")
         conn = HTTPConnection(HOST, self.config.port, timeout=3)
         try:
             conn.request("GET", path, headers={"Accept": "application/json"})
@@ -37,6 +39,8 @@ class RuntimeController:
             if response.status != 200:
                 raise RuntimeError(f"로컬 엔진 HTTP {response.status}")
             raw = response.read(MAX_RESPONSE + 1)
+            if self.config.managed and not self.owns_endpoint():
+                raise RuntimeError("ComfyUI 로컬 포트 소유권을 확인할 수 없습니다.")
             if len(raw) > MAX_RESPONSE:
                 raise RuntimeError("로컬 엔진 응답 크기 초과")
             return decode_engine_object(raw)

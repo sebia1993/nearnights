@@ -144,7 +144,7 @@ def _run_smoke(config, evidence_parent, model_id, *, source_sha, consent=False, 
     config = replace(config, output=output)
     store = JobStore(run / 'jobs.db')
     runtime = RuntimeController(config, data_dir=run)
-    client = ComfyClient(config.port)
+    client = ComfyClient(config.port, endpoint_owner=runtime.owns_endpoint)
     outputs = OutputStore(output)
     controller = JobController(client, store, runtime, outputs)
 
