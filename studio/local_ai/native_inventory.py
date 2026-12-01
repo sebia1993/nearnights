@@ -12,7 +12,7 @@ MAX_ENTRIES = 10000
 NATIVE_SUFFIXES = {'.dll', '.pyd', '.exe', '.ocx', '.so', '.dylib'}
 
 
-def native_inventory(archive):
+def native_inventory(archive, *, version_inspector=None):
     if not 0 < len(archive.toc) <= MAX_ENTRIES:
         raise ValueError('Invalid archive member count')
     selected = []
@@ -50,6 +50,8 @@ def native_inventory(archive):
         if not isinstance(data, bytes) or len(data) != size:
             raise ValueError('Native archive member size mismatch')
         row = {'name': name, 'size_bytes': size, 'sha256': sha256(data).hexdigest()}
+        if version_inspector is not None and PurePosixPath(name).suffix.lower() in {'.dll', '.pyd', '.exe', '.ocx'}:
+            row['pe_version_resource'] = version_inspector(data)
         if empty_data:
             row.update(archive_kind='b', classification='empty_non_native_suffix_member')
         result.append(row)

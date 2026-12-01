@@ -80,6 +80,7 @@ def build_qa(source_sha, output_parent):
     from .build_identity import write_build_identity, read_build_identity
     from .build_dependencies import inspect_build_dependencies
     from .native_inventory import native_inventory
+    from .native_versions import read_pe_versions
     from PyInstaller.archive.readers import CArchiveReader
 
     if (sys.platform != 'win32' or struct.calcsize('P') != 8 or
@@ -105,7 +106,7 @@ def build_qa(source_sha, output_parent):
     if set(dist.iterdir()) != {exe}:
         raise ValueError('Unexpected build outputs')
     file = inspect_exe(exe)
-    native_members = native_inventory(CArchiveReader(str(exe)))
+    native_members = native_inventory(CArchiveReader(str(exe)), version_inspector=read_pe_versions)
     if inspect_exe(exe) != file:
         raise ValueError('Executable changed during native inventory')
     after = source_evidence(root, source_sha)
@@ -121,6 +122,7 @@ def build_qa(source_sha, output_parent):
         'build_dependency_metadata': dependency_evidence,
         'native_archive_members': native_members,
         'native_inventory_scope': 'outer_pyinstaller_archive_only',
+        'native_version_scope': 'self_declared_fixed_pe_resource_only',
         'dependency_license_review_complete': False,
         'dependency_security_review_complete': False,
         'actual_cpu_verified': False, 'actual_rtx_verified': False,
