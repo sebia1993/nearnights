@@ -43,6 +43,32 @@ def _json(root, relative):
     return value
 
 
+
+def _review_png(raw, size):
+    # Inspect the declared dimensions before invoking a decoder. Require a
+    # single complete PNG stream, not an image with trailing hidden bytes.
+    _require(raw.startswith(b'\x89PNG\r\n\x1a\n') and raw[8:16] == b'\x00\x00\x00\rIHDR'
+             and tuple(int.from_bytes(raw[i:i+4], 'big') for i in (16, 20)) == (size, size),
+             'Wrong PNG signature or dimensions')
+    pos = 8
+    while pos + 12 <= len(raw):
+        length = int.from_bytes(raw[pos:pos+4], 'big')
+        end = pos + 12 + length
+        _require(end <= len(raw), 'Truncated PNG chunk')
+        if raw[pos+4:pos+8] == b'IEND':
+            _require(length == 0 and end == len(raw), 'Invalid PNG end')
+            break
+        pos = end
+    else:
+        raise ValueError('Missing PNG end')
+    with Image.open(BytesIO(raw), formats=['PNG']) as image:
+        _require(image.format == 'PNG' and image.size == (size, size) and getattr(image, 'n_frames', 1) == 1,
+                 'Wrong image format or dimensions')
+        image.verify()
+    with Image.open(BytesIO(raw), formats=['PNG']) as image:
+        image.load()
+
+
 def _review_smoke(directory, expected_sha, *, rtx, ledger=False):
     kind, profile, size, steps = ('rtx', 'GPU', 1024, 20) if rtx else ('cpu', 'CPU', 512, 1)
     _require(isinstance(expected_sha, str) and re.fullmatch(r'[0-9a-f]{40}', expected_sha), 'Expected full source SHA')
@@ -75,15 +101,15 @@ def _review_smoke(directory, expected_sha, *, rtx, ledger=False):
         raw = _read(root, folder / 'image.png', 32 * 1024 * 1024)
         digest = sha256(raw).hexdigest()
         _require(report['output'] == dict(sha256=digest, width=size, height=size) and manifest['sha256'] == digest, 'Image digest or dimensions mismatch')
-        with Image.open(BytesIO(raw)) as image:
-            _require(image.format == 'PNG' and image.size == (size, size) and getattr(image, 'n_frames', 1) == 1, 'Wrong image format or dimensions')
-            image.verify()
-        with Image.open(BytesIO(raw)) as image:
-            image.load()
+        _review_png(raw, size)
+        thumbnail = _read(root, folder / 'thumbnail.png', 2 * 1024 * 1024)
+        thumbnail_digest = sha256(thumbnail).hexdigest()
+        _require(manifest['thumbnail_sha256'] == thumbnail_digest, 'Thumbnail digest mismatch')
+        _review_png(thumbnail, 320)
     except (KeyError, TypeError, OSError, SyntaxError, Image.DecompressionBombError) as exc:
         raise ValueError('Invalid or incomplete smoke bundle') from exc
     result = dict(status='files_consistent_only', source_sha=expected_sha, job_id=job,
-                  image_sha256=digest, actual_inference_verified=False,
+                  image_sha256=digest, thumbnail_sha256=thumbnail_digest, actual_inference_verified=False,
                   gpu_verified=False, offline_verified=False, release_verified=False)
     if ledger:
         from .ledger_review import review_smoke_ledger

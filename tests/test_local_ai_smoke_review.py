@@ -18,6 +18,8 @@ class SmokeReviewTests(unittest.TestCase):
         self.folder.mkdir(parents=True)
         self.png = self.folder / 'image.png'
         Image.new('RGB', (512, 512)).save(self.png)
+        self.thumbnail = self.folder / 'thumbnail.png'
+        Image.new('RGB', (320, 320)).save(self.thumbnail)
         self.request = dict(width=512, height=512, steps=1, count=1, seed=0, cfg=7.0, model_id='base.safetensors')
         self.report = dict(schema=2, status='cpu_smoke_observation', job_id=self.job,
                            prompt_id='12345678-1234-1234-1234-123456789abc', request=self.request,
@@ -27,6 +29,7 @@ class SmokeReviewTests(unittest.TestCase):
                            gpu_verified=False, offline_verified=False)
         self.manifest = dict(schema=1, status='completed', job_id=self.job, prompt_id=self.report['prompt_id'],
                              request=self.request, sha256=self.report['output']['sha256'],
+                             thumbnail_sha256=sha256(self.thumbnail.read_bytes()).hexdigest(),
                              observation=dict(schema=1, stage='before_enqueue', runtime=self.report['runtime'],
                                               model=dict(self.report['model'], status='local_file_matched')))
         self.write()
