@@ -11,6 +11,7 @@ import zlib
 
 from PIL import Image
 from .storage_guard import DirectoryIdentity, StagedOutput
+from .local_paths import resolve_local_path
 from .export_io import write_exclusive
 from .observations import canonical_observation
 from .output_manifest import SOURCE_FIELDS, decode_output_manifest
@@ -103,7 +104,7 @@ def _json_bytes(value):
 
 class OutputStore:
     def __init__(self, root: Path):
-        self.root = Path(root).expanduser().resolve()
+        self.root = resolve_local_path(root)
         self._root_guard = DirectoryIdentity(self.root)
 
     def _check_root(self):
@@ -180,11 +181,13 @@ class OutputStore:
             raise ValueError('Invalid JPEG quality')
         _, image = self.read(path)
         dest = Path(dest).expanduser().absolute()
-        if dest.suffix.lower() not in ('.jpg', '.jpeg') or not dest.parent.is_dir():
+        if dest.suffix.lower() not in ('.jpg', '.jpeg'):
             raise ValueError('Select an existing export folder and JPEG filename')
-        parent = dest.parent.resolve(strict=True)
+        parent = resolve_local_path(dest.parent, strict=True)
         if str(parent.anchor).startswith(('\\\\', '//')):
             raise ValueError('Select a local export directory')
+        if not parent.is_dir():
+            raise ValueError('Select an existing export folder')
         guard = DirectoryIdentity(parent)
         dest = parent / dest.name
         stream = BytesIO()

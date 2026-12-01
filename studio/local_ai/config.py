@@ -3,6 +3,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 import os
 
+from .local_paths import resolve_local_path
+
 HOST = "127.0.0.1"
 PROFILES = ("CPU", "GPU", "LOW_VRAM")
 
@@ -19,11 +21,11 @@ class RuntimeConfig:
 
 def data_directory() -> Path:
     base = os.environ.get("LOCALAPPDATA")
-    return (Path(base) if base else Path.home() / "AppData" / "Local") / "NearNights" / "LocalAI"
+    return resolve_local_path((Path(base) if base else Path.home() / "AppData" / "Local") / "NearNights" / "LocalAI")
 
 
 def runtime_files(root: Path) -> tuple[Path, Path]:
-    root = root.resolve()
+    root = resolve_local_path(root)
     layouts = (
         (root / "python_embeded/python.exe", root / "ComfyUI/main.py"),
         (root / ".venv/Scripts/python.exe", root / "main.py"),
@@ -31,7 +33,7 @@ def runtime_files(root: Path) -> tuple[Path, Path]:
     )
     for python, main in layouts:
         if python.is_file() and main.is_file():
-            python, main = python.resolve(), main.resolve()
+            python, main = resolve_local_path(python), resolve_local_path(main)
             if python.is_relative_to(root) and main.is_relative_to(root):
                 return python, main
     raise ValueError("ComfyUI Portable 또는 Windows 가상환경 설치를 찾을 수 없습니다.")
@@ -42,8 +44,8 @@ def validate_runtime(config: RuntimeConfig) -> RuntimeConfig:
         raise ValueError("포트는 1~65535 범위의 정수여야 합니다.")
     if config.profile not in PROFILES or type(config.managed) is not bool:
         raise ValueError("지원하지 않는 실행 프로필 또는 실행 모드입니다.")
-    root = Path(config.root).expanduser().resolve()
-    output = Path(config.output).expanduser().resolve()
+    root = resolve_local_path(config.root)
+    output = resolve_local_path(config.output)
     if not output.is_dir():
         raise ValueError("출력 폴더가 없거나 저장장치가 연결되지 않았습니다.")
     if config.managed:
@@ -55,7 +57,7 @@ def validate_runtime(config: RuntimeConfig) -> RuntimeConfig:
         checkpoint_root = Path(config.checkpoint_root)
         if not checkpoint_root.is_absolute() or any(c in str(checkpoint_root) for c in ('\x00', '\r', '\n')):
             raise ValueError('기존 로컬 모델 폴더의 절대 경로를 선택하세요.')
-        checkpoint_root = checkpoint_root.resolve()
+        checkpoint_root = resolve_local_path(checkpoint_root)
         if str(checkpoint_root.anchor).startswith(('\\\\', '//')) or not checkpoint_root.is_dir() or any(c in str(checkpoint_root) for c in ('\r', '\n')):
             raise ValueError('모델 폴더가 없거나 로컬 저장장치가 연결되지 않았습니다.')
     return replace(config, root=root, output=output, checkpoint_root=checkpoint_root)
@@ -73,7 +75,9 @@ def create_managed_model_paths(config: RuntimeConfig, data_dir: Path) -> Path | 
     config = validate_runtime(config)
     if config.checkpoint_root is None:
         return None
-    folder = Path(data_dir).resolve() / 'model-paths'
+    folder = resolve_local_path(data_dir) / 'model-paths'
+    if resolve_local_path(folder) != folder:
+        raise ValueError('Invalid local model configuration directory')
     folder.mkdir(parents=True, exist_ok=True)
     if folder.resolve() != folder or str(folder.anchor).startswith(('\\\\', '//')):
         raise ValueError('Invalid local model configuration directory')
@@ -101,7 +105,7 @@ def runtime_command(config: RuntimeConfig, *, model_paths_file: Path | None = No
         if model_paths_file is None:
             raise ValueError('Missing managed model configuration')
         path = Path(model_paths_file)
-        if not path.is_absolute() or path.resolve() != path or path.suffix != '.yaml' or not path.is_file() or path.is_symlink():
+        if not path.is_absolute() or resolve_local_path(path) != path or path.suffix != '.yaml' or not path.is_file() or path.is_symlink():
             raise ValueError('Invalid managed model configuration')
         expected = _model_paths_payload(config.checkpoint_root)
         with path.open('rb') as stream:

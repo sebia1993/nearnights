@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PIL import Image
 from .storage_guard import DirectoryIdentity
+from .local_paths import resolve_local_path
 from .export_io import write_exclusive
 
 MAX_PNG = 32 * 1024 * 1024
@@ -56,7 +57,7 @@ def export_result(store, outputs, job_id, dest):
     dest = Path(dest).expanduser().absolute()
     if dest.suffix.lower() not in ('.png', '.jpg', '.jpeg'):
         raise ValueError('Choose PNG or JPEG')
-    parent = dest.parent.resolve(strict=True)
+    parent = resolve_local_path(dest.parent, strict=True)
     if str(parent.anchor).startswith(('\\\\', '//')):
         raise ValueError('Select a local export directory')
     guard = DirectoryIdentity(parent)

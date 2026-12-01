@@ -1,6 +1,8 @@
 """Filter engine model identifiers without touching or trusting model files."""
 import re
 
+from .local_paths import resolve_local_path
+
 
 def relative_name(value: str) -> str:
     if not isinstance(value, str) or not value or len(value) > 1024:
@@ -73,7 +75,7 @@ class ModelVerification:
 
 
 def _local_root(value):
-    path = Path(value).expanduser().resolve()
+    path = resolve_local_path(value)
     if str(path.anchor).startswith(('\\\\', '//')) or not path.is_dir():
         raise ValueError('Select an existing local checkpoint folder')
     return path

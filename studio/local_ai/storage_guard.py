@@ -5,10 +5,16 @@ import shutil
 import stat
 import tempfile
 
+from .local_paths import resolve_local_path
+
 
 def _identity(path):
     path = Path(path)
-    if not path.is_absolute() or path.resolve(strict=True) != path:
+    try:
+        resolved = resolve_local_path(path, strict=True)
+    except ValueError as exc:
+        raise OSError('Output drive is not local or available') from exc
+    if resolved != path:
         raise OSError('Output path is no longer canonical')
     info = path.stat()
     if not stat.S_ISDIR(info.st_mode) or not info.st_ino:

@@ -58,6 +58,19 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(self.config_path.read_bytes(), old)
         self.assertEqual(list(self.config_path.parent.iterdir()), [self.config_path])
 
+    def test_mapped_output_rejected_before_config_write(self):
+        with patch('studio.local_ai.local_paths.sys.platform', 'win32'), patch('studio.local_ai.local_paths._windows_drive_type', side_effect=[3, 3, 4]):
+            with self.assertRaises(ValueError):
+                save_runtime_config(self.config, self.config_path)
+        self.assertFalse(self.config_path.exists())
+
+    def test_guard_detects_drive_type_change(self):
+        from studio.local_ai.storage_guard import DirectoryIdentity
+        guard = DirectoryIdentity(self.output.resolve())
+        with patch('studio.local_ai.local_paths.sys.platform', 'win32'), patch('studio.local_ai.local_paths._windows_drive_type', return_value=4):
+            with self.assertRaises(OSError):
+                guard.check()
+
 
 if __name__ == '__main__':
     unittest.main()
