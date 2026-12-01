@@ -81,6 +81,7 @@ def build_qa(source_sha, output_parent):
     from .build_dependencies import inspect_build_dependencies
     from .native_inventory import native_inventory
     from .native_versions import read_pe_versions
+    from .build_native_runtime import observe_build_native_runtime
     from PyInstaller.archive.readers import CArchiveReader
 
     if (sys.platform != 'win32' or struct.calcsize('P') != 8 or
@@ -90,6 +91,7 @@ def build_qa(source_sha, output_parent):
     if versions != BUILD_VERSIONS:
         raise ValueError('Use the specified application/build dependency versions')
     dependency_evidence = inspect_build_dependencies()
+    native_runtime_evidence = observe_build_native_runtime()
     root = Path(__file__).resolve().parents[2]
     before = source_evidence(root, source_sha)
     parent = _local_directory(output_parent)
@@ -114,12 +116,15 @@ def build_qa(source_sha, output_parent):
         raise ValueError('Source or host changed during build')
     if dependency_evidence != inspect_build_dependencies():
         raise ValueError('Build dependency evidence changed during build')
+    if native_runtime_evidence != observe_build_native_runtime():
+        raise ValueError('Build native runtime evidence changed during build')
     (dist / 'CANDIDATE_SHA.txt').write_text(source_sha + '\n', encoding='ascii')
     (dist / 'SHA256SUMS.txt').write_text(f"{file['sha256']}  {EXE_NAME}\n", encoding='ascii')
     (dist / 'QA_BUILD.json').write_text(json.dumps({
         'schema': 1, 'status': 'qa_build_only', 'source': after, 'file': file,
         'direct_dependency_versions': versions, 'gui_smoke_verified': False,
         'build_dependency_metadata': dependency_evidence,
+        'build_native_runtime': native_runtime_evidence,
         'native_archive_members': native_members,
         'native_inventory_scope': 'outer_pyinstaller_archive_only',
         'native_version_scope': 'self_declared_fixed_pe_resource_only',

@@ -142,3 +142,20 @@ Pillow 12.3.0 is affected by [critical GHSA-v9pv-5gc8-w2m6](https://github.com/p
 Exact source 68489197ede618f6462689f74ff6dda148f536e8, [CI 46561949455](https://github.com/sebia1993/nearnights/actions/runs/46561949455): 350/350 in 45.575s (unit 142351359659), hosted QA 142352211883 success; Windows Server 2025 AMD64/Python 3.12.10, Pillow 13.0.0, PyInstaller 6.22.1, websockets 16.0 installed. EXE 20,573,325 bytes, SHA-256 0e9f44636fab15cea59d7edc41f2e2a8c22c5d0398fb38ecaeefed53752df418. Resource/GUI, wrong-SHA exit 3, final checksum passed. Outer inventory 1,018 members; one empty websockets REQUESTED entry; zero retained artifacts. No download or release.
 
 New build candidate extends native_inventory with pe_version_resource (status, file_version, product_version) from existing pinned pefile 2023.2.7; only Windows PE suffixes, exact same bytes as recorded hash, resource directory only. Version resources can be absent or inaccurate; no inference from filenames, no DLL execution, no nested static-codec claims. Explicit missing/invalid/conflicting/unparseable observations remain unresolved for security review. Local 7/7 fixture tests, real Windows parser and QA verification pending. See [pefile usage](https://pefile.readthedocs.io/en/latest/usage/UsageExamples.html). No license/security-complete flag, physical hardware, distribution or download claim.
+
+### Actual PE resource observations and native runtime probe candidate — 2026-12-01 KST
+Exact `cfaa1f9eb928d4023de3dd42a16a9e9a3bfd2c5e`, [CI 46569710140](https://github.com/sebia1993/nearnights/actions/runs/46569710140): 357/357 regression, hosted QA 142378283910 success, EXE 20,572,459 bytes SHA-256 05906a6e4b2178e8143061c697f341bfdafba12d1a2745376a4b36b864b71f72; 78 PE resources examined, 71 observed, 7 missing. No retained artifact. Selected fixed-file observations (not upstream provenance):
+| Member | File version observation |
+|---|---|
+| python312.dll, _sqlite3.pyd | 3.12.10150.1013; host Python 3.12.10 |
+| libcrypto-3.dll, libssl-3.dll | 3.0.16.0 |
+| sqlite3.dll | 3.49.1.0 |
+| zlib1.dll | 1.3.1.0 |
+| tcl86t.dll, tk86t.dll | 8.6.2.15; upstream patch level not inferred |
+| ucrtbase.dll | 10.0.26100.1742 |
+| VCRUNTIME140.dll, VCRUNTIME140_1.dll | 14.42.34438.0 |
+| libffi-8.dll, selected PIL extensions, websockets speedups | missing; unresolved |
+
+[OpenSSL 3.0 release notes](https://www.openssl-library.org/news/openssl-3.0-notes/) report CVE-2025-9230/9232 addressed in 3.0.18; [SQLite CVEs](https://www.sqlite.org/cves.html) report CVE-2025-6965 fixed in 3.50.2 and CVE-2025-7709 in 3.50.3. Resource-observed versions precede fixes; applicability to this app and any downstream backports remain unverified. [Python 3.12.16 official release](https://www.python.org/downloads/release/python-31216/) documents security-only source releases and last Windows installers at 3.12.10; [3.12.11](https://www.python.org/downloads/release/python-31211/) documents subsequent fixes. Current approved app Python 3.12 retained; trusted same-series patched build/compatibility and license evaluation required, no unofficial downloads or major/minor upgrade. [Python bundled notices](https://docs.python.org/3.12/license.html) remain to be mapped to actual binaries. No public QA/production distribution until gates satisfied.
+
+New build-only observation captures OpenSSL, SQLite, zlib, Tcl patchlevel, Pillow supported feature/codec versions using their runtime APIs, distinguishing null version from an observed value, comparing pre/post build. It does not prove frozen module identity or a complete SBOM; no security/license verified flag change. Isolated 5/5 tests, exact Windows integration pending.
