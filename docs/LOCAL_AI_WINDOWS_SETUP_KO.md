@@ -160,3 +160,10 @@ POST 응답 또는 복구 중 다른 로컬 작업에 이미 연결된 Prompt ID
 
 ### CPU/RTX 검증 증거 — 썸네일 필수 대조
 사용자 검증 결과를 보낼 때 각 작업의 image.png, thumbnail.png, manifest.json, smoke JSON, jobs.db, 로그를 함께 보존합니다. 기존 CPU/RTX 증거 리뷰 명령은 원본과 썸네일의 PNG 구조 및 실제 디코딩, 320×320 썸네일 크기와 manifest.thumbnail_sha256 일치를 검사합니다. 누락·변조·잘못된 크기·PNG 뒤 추가 데이터는 거부합니다. 검토 결과의 thumbnail_sha256은 파일 대조 증거일 뿐 실제 추론 또는 오프라인 검증이 아닙니다. 기존 files_consistent_only 상태 및 실제 검증 플래그는 유지됩니다. 현재 QA EXE 다운로드는 제공되지 않습니다.
+
+### 4장 배치 증거 검토 (격리 QA 테스트 전용)
+별도 테스트용 데이터/출력 폴더에서 작업이 정확히 4개만 존재하도록 준비하고 공식 검사 후 등록을 사용합니다. 1024×1024, 20 steps, CFG 7, 시작 seed 42 등 지정된 고정값으로 4장을 생성하고 앱과 엔진을 정상 종료합니다. 기존 운영 jobs.db를 삭제하거나 덮어쓰지 마세요. 앱이 닫힌 상태의 jobs.db가 있는 테스트 폴더와 4개 job 폴더가 있는 출력 루트를 지정합니다. WAL/SHM/journal이 남아 있으면 원본을 보존하고 정상 종료 상태를 확인하세요.
+
+    .\.venv\Scripts\python.exe -m studio.local_ai.batch_review --ledger-dir $LedgerDir --output-root $OutputRoot --first-seed 42
+
+출력 JSON의 `batch_files_consistent_only`는 정확히 네 개 completed 원작업, 증가 seed, 동일 배치 설정/공식 파일 관측, manifest/PNG/썸네일 해시와 실제 디코딩의 일치만 의미합니다. 실제 엔진 직렬 실행·RTX/CPU 추론·오프라인·후보 SHA·릴리스 검증 증거는 별도로 제출합니다. 출력 JSON과 원래 작업 DB, 로그, 각 이미지/manifest/썸네일을 보존하며 원본을 변경하지 않습니다. 현재 다운로드 가능한 QA EXE가 없으므로 실제 사용자 검증은 아직 대기입니다.
