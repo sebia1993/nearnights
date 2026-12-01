@@ -406,5 +406,46 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(len(self.engine.posts), 1)
         self.assertEqual(len(self.output.saved), 1)
 
+    def test_memory_failure_stops_only_same_batch_and_preserves_completed_output(self):
+        from dataclasses import replace
+        from studio.local_ai.execution_failure import OOM, HALTED
+        ids = self.store.enqueue(self.request)
+        other = self.store.enqueue(replace(self.request, count=1))[0]
+        self.ctrl.run_pending()
+        self.engine.finish()
+        self.ctrl.reconcile()
+        self.ctrl.run_pending()
+        pid = self.store.get(ids[1])['prompt_id']
+        self.engine.finish(failed=True)
+        self.engine.finished[pid]['status']['messages'] = [
+            ['execution_error', {'prompt_id': pid, 'exception_type': 'torch.OutOfMemoryError',
+                                 'exception_message': 'private engine message'}]]
+        self.ctrl.reconcile()
+        reopened = JobStore(self.db)
+        self.assertEqual(reopened.get(ids[0])['status'], 'completed')
+        self.assertEqual(reopened.get(ids[1])['error'], OOM)
+        self.assertEqual(reopened.get(ids[1])['status'], 'failed')
+        for jid in ids[2:]:
+            self.assertEqual(reopened.get(jid)['status'], 'cancelled')
+            self.assertEqual(reopened.get(jid)['error'], HALTED)
+        self.assertEqual(reopened.get(other)['status'], 'queued')
+        self.assertEqual(len(self.engine.posts), 2)
+        self.assertEqual(len(self.output.saved), 1)
+        self.ctrl.run_pending()
+        self.assertEqual(self.store.get(other)['status'], 'submitted')
+        self.assertEqual(len(self.engine.posts), 3)
+
+    def test_foreign_memory_error_does_not_halt_batch(self):
+        from studio.local_ai.execution_failure import GENERIC
+        ids = self.store.enqueue(self.request)
+        self.ctrl.run_pending()
+        pid = self.store.get(ids[0])['prompt_id']
+        self.engine.finish(failed=True)
+        self.engine.finished[pid]['status']['messages'] = [
+            ['execution_error', {'prompt_id': str(uuid.uuid4()), 'exception_type': 'torch.OutOfMemoryError'}]]
+        self.ctrl.reconcile()
+        self.assertEqual(self.store.get(ids[0])['error'], GENERIC)
+        self.assertEqual(self.store.get(ids[1])['status'], 'queued')
+
 if __name__ == '__main__':
     unittest.main()

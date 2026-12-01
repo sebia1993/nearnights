@@ -5,6 +5,7 @@ from threading import RLock
 
 from .client import EngineError, SubmissionUnknown, prompt_uuid
 from .events import parse_progress
+from .execution_failure import execution_failure_reason
 from .jobs import ACTIVE
 from .reconciliation import collect_matches
 from .managed_cancel import request_running_cancel
@@ -174,11 +175,11 @@ class JobController:
         if not success and not failed:
             self.store.mark_unknown(jid, 'Missing terminal engine evidence')
             return
+        if failed:
+            self.store.mark_execution_failed(jid, execution_failure_reason(status, job['prompt_id']))
+            return
         if self.store.get(jid)['cancel_requested']:
             self.store.confirm_cancelled(jid)
-            return
-        if failed:
-            self.store.mark_failed(jid, 'Engine reported unsuccessful execution')
             return
         try:
             images = record['outputs']['7']['images']

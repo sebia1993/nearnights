@@ -9,6 +9,7 @@ import uuid
 
 from .client import prompt_uuid
 from .cancel_all import request_cancel_all
+from .execution_failure import record_execution_failure
 from .observations import canonical_observation
 from .workflow import GenerationRequest, validate_request
 
@@ -183,6 +184,11 @@ class JobStore:
     def mark_failed(self, job_id: str, error: str):
         """Call only on a definite rejection or definite failed execution."""
         self._transition(job_id, ACTIVE, 'failed', error=str(error)[:500])
+
+    def mark_execution_failed(self, job_id: str, reason: str):
+        """Commit the confirmed failure and any same-batch halt atomically."""
+        with self._write() as conn:
+            record_execution_failure(conn, job_id, reason, now())
 
     def mark_completed(self, job_id: str, output_path: str):
         """Controller must validate and persist the output before calling this."""

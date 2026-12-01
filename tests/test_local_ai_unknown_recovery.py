@@ -49,5 +49,13 @@ class UnknownRecoveryTests(unittest.TestCase):
             with self.subTest(error=error):
                 self.assertIn(expected, recovery_guidance({'status': 'unknown', 'error': error}))
 
+    def test_definite_memory_and_device_failure_guidance_is_static(self):
+        from studio.local_ai.execution_failure import OOM, DEVICE, HALTED
+        for status, reason in [('failed', OOM), ('failed', DEVICE), ('cancelled', HALTED)]:
+            message = recovery_guidance({'status': status, 'error': reason})
+            self.assertIn('수동 재시도', message)
+            self.assertTrue('배치' in message)
+        self.assertEqual(recovery_guidance({'status': 'failed', 'error': 'private prompt'}), '')
+
 if __name__ == '__main__':
     unittest.main()

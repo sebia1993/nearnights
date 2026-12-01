@@ -15,9 +15,20 @@ def recheck_unknown(controller, job_id):
 
 
 def recovery_guidance(row):
-    if not row or row.get('status') != 'unknown':
+    if not row:
         return ''
     reason = row.get('error')
+    if row.get('status') in ('failed', 'cancelled'):
+        from .execution_failure import OOM, DEVICE, HALTED
+        if reason == OOM:
+            return '엔진 메모리 부족 · 해당 배치 중단 · VRAM/RAM과 생성 설정 확인 후 수동 재시도 · 자동 CPU 전환 없음.'
+        if reason == DEVICE:
+            return '가속기 오류 · 해당 배치 중단 · 장치와 드라이버 확인 후 수동 재시도 · 자동 CPU 전환 없음.'
+        if reason == HALTED:
+            return '동일 배치의 메모리/가속기 오류로 미실행 작업 취소 · 수동 재시도만 가능.'
+        return ''
+    if row.get('status') != 'unknown':
+        return ''
     messages = {
         'Submission uncertain; reconcile before retry': '전송 결과 미확인: 기존 엔진과 작업 이력을 확인하세요.',
         'Prompt binding conflict; reconcile before retry': '작업 식별자 충돌: 기존 엔진의 작업 이력을 확인하세요.',
