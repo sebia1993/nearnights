@@ -43,6 +43,7 @@ def main():
     parser.add_argument("--smoke-gui", action="store_true")
     parser.add_argument("--smoke-local-ai-resources", action="store_true")
     parser.add_argument("--expected-source-sha", help="Expected embedded SHA for frozen resource smoke")
+    parser.add_argument("--native-runtime-report", type=Path, help="Fresh local frozen-runtime observation JSON")
     parser.add_argument("--smoke-render", action="store_true")
     parser.add_argument("--blender")
     parser.add_argument("--output")
@@ -51,10 +52,15 @@ def main():
     args = parser.parse_args()
     if args.expected_source_sha is not None and not args.smoke_local_ai_resources:
         parser.error('--expected-source-sha requires --smoke-local-ai-resources')
+    if args.native_runtime_report is not None and (not args.smoke_local_ai_resources or args.expected_source_sha is None):
+        parser.error('--native-runtime-report requires frozen resource smoke and expected source SHA')
     if args.smoke_local_ai_resources:
         from studio.local_ai.build_identity import CandidateSourceMismatch
         try:
             smoke_local_ai_resources(args.expected_source_sha)
+            if args.native_runtime_report is not None:
+                from studio.local_ai.build_native_runtime import write_frozen_native_report
+                write_frozen_native_report(args.native_runtime_report, args.expected_source_sha)
         except Exception as exc:
             # The windowed PyInstaller bootloader can display an unhandled
             # exception dialog and block unattended CI. Exit explicitly.

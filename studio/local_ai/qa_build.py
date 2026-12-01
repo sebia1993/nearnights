@@ -83,7 +83,7 @@ def build_qa(source_sha, output_parent):
     from .cpython_notice import observe_cpython_notice, stage_cpython_notice
     from .native_inventory import native_inventory
     from .native_versions import read_pe_versions
-    from .build_native_runtime import observe_build_native_runtime
+    from .build_native_runtime import observe_build_native_runtime, review_frozen_native_report
     from PyInstaller.archive.readers import CArchiveReader
 
     if (sys.platform != 'win32' or struct.calcsize('P') != 8 or
@@ -121,6 +121,14 @@ def build_qa(source_sha, output_parent):
     frozen_notices = verify_notices(archive, {**expected_notices, **expected_cpython})
     if inspect_exe(exe) != file:
         raise ValueError('Executable changed during native inventory')
+    # Observe versions in the exact fresh frozen process, not just the builder.
+    report_path = run / 'frozen-native-runtime.json'
+    subprocess.run([str(exe), '--smoke-local-ai-resources', '--expected-source-sha',
+                    source_sha, '--native-runtime-report', str(report_path)],
+                   cwd=run, check=True, timeout=120)
+    frozen_native_runtime = review_frozen_native_report(report_path, source_sha, native_runtime_evidence)
+    if inspect_exe(exe) != file:
+        raise ValueError('Executable changed during frozen native observation')
     after = source_evidence(root, source_sha)
     if before != after:
         raise ValueError('Source or host changed during build')
@@ -140,6 +148,7 @@ def build_qa(source_sha, output_parent):
         'frozen_cpython_notice': {name: frozen_notices[name] for name in expected_cpython},
         'frozen_notice_scope': 'staged_installed_package_and_cpython_notices_only',
         'build_native_runtime': native_runtime_evidence,
+        'frozen_native_runtime': frozen_native_runtime,
         'native_archive_members': native_members,
         'native_inventory_scope': 'outer_pyinstaller_archive_only',
         'native_version_scope': 'self_declared_fixed_pe_resource_only',

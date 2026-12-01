@@ -32,6 +32,32 @@ class SmokeExitTests(unittest.TestCase):
                 self.run_smoke(lambda expected: read_build_identity(root, expected), None)
             self.assertEqual(exit.exception.code, 1)
 
+    def test_native_report_only_after_successful_identity_smoke(self):
+        with tempfile.TemporaryDirectory() as root:
+            from pathlib import Path
+            from studio.local_ai import build_native_runtime
+            target = Path(root) / 'native.json'
+            with patch.object(sys, 'argv', ['studio', '--smoke-local-ai-resources',
+                                           '--expected-source-sha', 'a' * 40,
+                                           '--native-runtime-report', str(target)]), \
+                    patch.object(entry, 'smoke_local_ai_resources') as check, \
+                    patch.object(build_native_runtime, 'write_frozen_native_report') as writer:
+                entry.main()
+                check.assert_called_once_with('a' * 40)
+                writer.assert_called_once_with(target, 'a' * 40)
+                writer.reset_mock()
+                check.side_effect = RuntimeError('identity failed')
+                with self.assertRaises(SystemExit) as exit:
+                    entry.main()
+                self.assertEqual(exit.exception.code, 1)
+                writer.assert_not_called()
+
+    def test_native_report_requires_expected_sha_and_smoke(self):
+        with patch.object(sys, 'argv', ['studio', '--native-runtime-report', 'native.json']), \
+                self.assertRaises(SystemExit) as exit:
+            entry.main()
+        self.assertEqual(exit.exception.code, 2)
+
     def test_other_failure_has_diagnostic_and_distinct_exit(self):
         def broken(expected):
             raise RuntimeError('resource failure')
