@@ -79,6 +79,7 @@ def build_qa(source_sha, output_parent):
     from .source_evidence import source_evidence
     from .build_identity import write_build_identity, read_build_identity
     from .build_dependencies import inspect_build_dependencies
+    from .frozen_notices import stage_notices, verify_notices
     from .native_inventory import native_inventory
     from .native_versions import read_pe_versions
     from .build_native_runtime import observe_build_native_runtime
@@ -101,6 +102,8 @@ def build_qa(source_sha, output_parent):
     argv = build_command(root, run, sys.executable)
     identity = write_build_identity(run, source_sha)
     argv[-1:-1] = ['--add-data', f'{identity}:studio/local_ai']
+    notice_args, expected_notices = stage_notices(run, dependency_evidence)
+    argv[-1:-1] = notice_args
     subprocess.run(argv, cwd=root, check=True, timeout=1800)
     read_build_identity(run, source_sha)
     dist = run / 'dist'
@@ -108,7 +111,9 @@ def build_qa(source_sha, output_parent):
     if set(dist.iterdir()) != {exe}:
         raise ValueError('Unexpected build outputs')
     file = inspect_exe(exe)
-    native_members = native_inventory(CArchiveReader(str(exe)), version_inspector=read_pe_versions)
+    archive = CArchiveReader(str(exe))
+    native_members = native_inventory(archive, version_inspector=read_pe_versions)
+    frozen_notices = verify_notices(archive, expected_notices)
     if inspect_exe(exe) != file:
         raise ValueError('Executable changed during native inventory')
     after = source_evidence(root, source_sha)
@@ -124,6 +129,8 @@ def build_qa(source_sha, output_parent):
         'schema': 1, 'status': 'qa_build_only', 'source': after, 'file': file,
         'direct_dependency_versions': versions, 'gui_smoke_verified': False,
         'build_dependency_metadata': dependency_evidence,
+        'frozen_package_notices': frozen_notices,
+        'frozen_notice_scope': 'staged_installed_package_notices_only',
         'build_native_runtime': native_runtime_evidence,
         'native_archive_members': native_members,
         'native_inventory_scope': 'outer_pyinstaller_archive_only',
