@@ -79,6 +79,8 @@ def build_qa(source_sha, output_parent):
     from .source_evidence import source_evidence
     from .build_identity import write_build_identity, read_build_identity
     from .build_dependencies import inspect_build_dependencies
+    from .native_inventory import native_inventory
+    from PyInstaller.archive.readers import CArchiveReader
 
     if (sys.platform != 'win32' or struct.calcsize('P') != 8 or
             platform.machine().upper() not in ('AMD64', 'X86_64') or sys.version_info[:2] != (3, 12)):
@@ -103,6 +105,9 @@ def build_qa(source_sha, output_parent):
     if set(dist.iterdir()) != {exe}:
         raise ValueError('Unexpected build outputs')
     file = inspect_exe(exe)
+    native_members = native_inventory(CArchiveReader(str(exe)))
+    if inspect_exe(exe) != file:
+        raise ValueError('Executable changed during native inventory')
     after = source_evidence(root, source_sha)
     if before != after:
         raise ValueError('Source or host changed during build')
@@ -114,6 +119,8 @@ def build_qa(source_sha, output_parent):
         'schema': 1, 'status': 'qa_build_only', 'source': after, 'file': file,
         'direct_dependency_versions': versions, 'gui_smoke_verified': False,
         'build_dependency_metadata': dependency_evidence,
+        'native_archive_members': native_members,
+        'native_inventory_scope': 'outer_pyinstaller_archive_only',
         'dependency_license_review_complete': False,
         'dependency_security_review_complete': False,
         'actual_cpu_verified': False, 'actual_rtx_verified': False,
