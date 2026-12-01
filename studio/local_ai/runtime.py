@@ -12,6 +12,7 @@ from .config import (HOST, RuntimeConfig, create_managed_model_paths, data_direc
                      runtime_command, validate_runtime)
 
 from .engine_json import decode_engine_object
+from .external_launch import child_environment, external_dll_scope
 from .endpoint_owner import owns_loopback_listener
 from .managed_cancel import REVIEWED_VERSION, reviewed_sources_match
 
@@ -119,7 +120,7 @@ class RuntimeController:
         log_dir = self.data_dir / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
         self.log_path = log_dir / f"comfyui-{uuid.uuid4().hex}.log"
-        env = os.environ.copy()
+        env = child_environment(os.environ)
         env.pop("PYTHONHOME", None)
         env.pop("PYTHONPATH", None)
         env["PYTHONNOUSERSITE"] = "1"
@@ -127,10 +128,11 @@ class RuntimeController:
                   "stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT}
         if sys.platform == "win32":
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-        with self.log_path.open("xb") as log:
-            self._process = subprocess.Popen(args, stdout=log, **kwargs)
-        deadline = time.monotonic() + self.startup_timeout
         try:
+            with self.log_path.open("xb") as log:
+                with external_dll_scope():
+                    self._process = subprocess.Popen(args, stdout=log, **kwargs)
+            deadline = time.monotonic() + self.startup_timeout
             while time.monotonic() < deadline:
                 if not self.owns_process():
                     raise RuntimeError(f"ComfyUI 실행 종료. 로그: {self.log_path}")

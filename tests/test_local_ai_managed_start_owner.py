@@ -60,3 +60,33 @@ class ManagedStartOwnerTests(TestCase):
         self.assertTrue(self.runtime.owns_process())
         self.proc.terminate.assert_not_called()
         self.runtime._stop_owned()
+
+    def test_dll_restore_failure_terminates_only_just_spawned_child(self):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def restore_failure():
+            yield
+            raise OSError('restore failed')
+
+        with patch('studio.local_ai.runtime.external_dll_scope', restore_failure):
+            with self.assertRaises(OSError):
+                self.runtime.start()
+        self.probe.assert_not_called()
+        self.proc.terminate.assert_called_once()
+        self.assertFalse(self.runtime.owns_process())
+
+    def test_dll_reset_failure_never_spawns(self):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def reset_failure():
+            raise OSError('reset failed')
+            yield
+
+        with patch('studio.local_ai.runtime.external_dll_scope', reset_failure), patch('studio.local_ai.runtime.subprocess.Popen') as spawn:
+            with self.assertRaises(OSError):
+                self.runtime.start()
+            spawn.assert_not_called()
+        self.probe.assert_not_called()
+        self.assertFalse(self.runtime.owns_process())
