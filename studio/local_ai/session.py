@@ -167,7 +167,8 @@ class LocalAISession:
                 self._binding.check()
             return proof
         if action == 'jobs':
-            return controller.store.list_jobs()
+            from .queue_status import queued_display_rows
+            return queued_display_rows(controller.store.list_jobs(), self._runtime)
         if action == 'enqueue':
             # Production sessions have a validated RuntimeConfig. Legacy test
             # adapters without one keep their pre-observation contract.

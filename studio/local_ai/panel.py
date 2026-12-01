@@ -8,6 +8,7 @@ from tkinter import ttk, filedialog, messagebox
 from .options import GenerationOptions
 from .batch_summary import selected_batch_summary
 from .unknown_recovery import recovery_guidance
+from .queue_status import queue_wait_guidance
 
 
 def create_session():
@@ -61,6 +62,7 @@ class LocalAIPanel(ttk.Frame):
         self.summary = tk.StringVar(self, '완료 0/0')
         self.batch_summary = tk.StringVar(self, '작업 선택 시 배치별 진행률 표시')
         self.recovery_status = tk.StringVar(self, '')
+        self.queue_status = tk.StringVar(self, '')
         self.confirm_model = tk.BooleanVar(self, False)
         self.model_check = tk.StringVar(self, '공식 SDXL Base 1.0 파일 검사 미실시')
         self.vars = {k: tk.StringVar(self, v) for k, v in dict(model_id='', width='1024', height='1024', steps='20', cfg='7', seed='0', count='1').items()}
@@ -135,6 +137,7 @@ class LocalAIPanel(ttk.Frame):
         self.preview_button.pack(side='right', padx=4)
         ttk.Label(self, textvariable=self.batch_summary, wraplength=720).grid(row=8, column=0, sticky='w', pady=4)
         ttk.Label(self, textvariable=self.recovery_status, wraplength=720).grid(row=9, column=0, sticky='w')
+        ttk.Label(self, textvariable=self.queue_status, wraplength=720).grid(row=10, column=0, sticky='w')
 
     def _model_selected(self, _event=None):
         self.confirm_model.set(False)
@@ -307,6 +310,7 @@ class LocalAIPanel(ttk.Frame):
             button.configure(state='normal' if enabled else 'disabled')
 
     def show_jobs(self, rows):
+        self.queue_status.set(queue_wait_guidance(rows))
         self.jobs = {row['id']: row for row in rows}
         self.steps = {key: value for key, value in self.steps.items() if key in self.jobs and self.jobs[key]['status'] in ('submitted', 'running')}
         for key in self.tree.get_children():
@@ -341,6 +345,9 @@ class LocalAIPanel(ttk.Frame):
             try:
                 result = future.result()
             except Exception:
+                if action == 'jobs':
+                    self.queue_status.set('대기 상태 조회 실패 · 이전 조회 결과는 현재 상태가 아닙니다.')
+                    continue
                 if action == 'verify_model':
                     self.model_check.set('검사 실패 · 관리형 모드, 모델 경로, 파일 크기/해시 확인')
                     continue
@@ -418,8 +425,10 @@ class LocalAIPanel(ttk.Frame):
             elif self.ticks % 5 == 0:
                 self.send('jobs')
         elif session.state == 'failed':
+            self.queue_status.set('')
             self.status.set('세션 실패 · 엔진/저장 경로/작업 DB를 확인하세요. 자동 재실행하지 않습니다.')
         elif session.state == 'closed':
+            self.queue_status.set('')
             self.status.set('연결 종료 · 다시 연결하려면 설정을 확인하세요.')
         self.ticks += 1
         self._buttons()

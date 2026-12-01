@@ -364,6 +364,20 @@ class SessionTests(unittest.TestCase):
                 session._execute('retry', ('original',))
         fixture.controller.retry.assert_not_called()
 
+    def test_job_list_annotates_unowned_listener_without_ledger_mutation(self):
+        from unittest.mock import Mock
+        fixture = Fixture(self.db)
+        session = self.make_session(fixture)
+        fixture.rows.append({'id': 'queued', 'status': 'queued'})
+        fixture.runtime.config = SimpleNamespace(managed=True)
+        fixture.runtime.owns_endpoint = Mock(return_value=False)
+        result = session._execute('jobs', ())
+        self.assertEqual(result[0]['queue_wait_reason'], 'managed_listener_unconfirmed')
+        self.assertEqual(fixture.rows, [{'id': 'queued', 'status': 'queued'}])
+        fixture.runtime.owns_endpoint.return_value = True
+        self.assertEqual(session._execute('jobs', ()), fixture.rows)
+        self.assertEqual(fixture.calls, [])
+
     def test_unknown_job_blocks_close(self):
         fixture = Fixture(self.db)
         fixture.rows.append({'id': 'uncertain', 'status': 'unknown'})

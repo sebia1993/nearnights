@@ -262,6 +262,28 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(self.panel.recovery_status.get(), '')
         self.assertEqual(str(self.panel.recheck_button['state']), 'disabled')
 
+    def test_queue_wait_snapshot_is_separate_and_clears_on_refresh_or_failure(self):
+        row = dict(id='a', status='queued', cancel_requested=False,
+                   request=SimpleNamespace(seed=7, steps=20))
+        annotated = dict(row, queue_wait_reason='managed_listener_unconfirmed')
+        status = self.panel.status.get()
+        self.panel.show_jobs([annotated])
+        self.assertIn('소유권 미확인', self.panel.queue_status.get())
+        self.assertEqual(self.panel.status.get(), status)
+        self.assertEqual(self.panel.jobs['a']['status'], 'queued')
+        self.panel.show_jobs([row])
+        self.assertEqual(self.panel.queue_status.get(), '')
+        self.panel.show_jobs([annotated])
+        self.panel.send('jobs')
+        self.session.pending['jobs'].set_exception(RuntimeError('read error'))
+        self.panel.poll_once()
+        self.assertIn('조회 실패', self.panel.queue_status.get())
+        self.assertNotIn('소유권 미확인', self.panel.queue_status.get())
+        self.session.state = 'failed'
+        self.panel.poll_once()
+        self.assertEqual(self.panel.queue_status.get(), '')
+        self.assertFalse(any(a in ('retry', 'enqueue') for a, _ in self.session.calls))
+
     def test_cancel_and_retry_only_allowed_states(self):
         job = dict(id='a', status='unknown', cancel_requested=False, request=SimpleNamespace(seed=7, steps=20))
         self.panel.show_jobs([job, dict(job, id='b', status='failed')])
