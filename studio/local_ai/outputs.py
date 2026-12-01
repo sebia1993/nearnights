@@ -16,6 +16,8 @@ from .client import MAX_IMAGE, prompt_uuid
 from .workflow import GenerationRequest, job_hex, validate_request
 
 MAX_METADATA = 256 * 1024
+MAX_THUMBNAIL = 2 * 1024 * 1024
+THUMBNAIL_EDGE = 320
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 SOURCE_FIELDS = {'job_id', 'batch_id', 'prompt_id', 'request', 'created_at'}
 
@@ -61,6 +63,14 @@ def _decode_png(raw, expected):
             return img.convert('RGB')
     except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
         raise ValueError('PNG decoding failed') from exc
+
+
+def _thumbnail_size(expected):
+    """Canonical aspect-preserving size for the validated SDXL resolution grid."""
+    width, height = expected
+    if width >= height:
+        return THUMBNAIL_EDGE, round(THUMBNAIL_EDGE * height / width)
+    return round(THUMBNAIL_EDGE * width / height), THUMBNAIL_EDGE
 
 
 def _canonical_metadata(job_id, metadata):
@@ -121,9 +131,10 @@ class OutputStore:
         raw = _bounded_read(path, MAX_IMAGE)
         if sha256(raw).hexdigest() != manifest.get('sha256'):
             raise ValueError('Original image checksum mismatch')
-        thumb = _bounded_read(folder / 'thumbnail.png', MAX_IMAGE)
+        thumb = _bounded_read(folder / 'thumbnail.png', MAX_THUMBNAIL)
         if sha256(thumb).hexdigest() != manifest.get('thumbnail_sha256'):
             raise ValueError('Thumbnail checksum mismatch')
+        _decode_png(thumb, _thumbnail_size(expected)).close()
         decoded = _decode_png(raw, expected)
         self._check_root()
         return manifest, decoded
@@ -135,7 +146,7 @@ class OutputStore:
         digest = sha256(png).hexdigest()
         if folder.exists():
             return self._existing(folder, digest, metadata)
-        image.thumbnail((320, 320), Image.Resampling.LANCZOS)
+        image = image.resize(_thumbnail_size(expected), Image.Resampling.LANCZOS, reducing_gap=2.0)
         stream = BytesIO()
         image.save(stream, format='PNG')
         thumb = stream.getvalue()
