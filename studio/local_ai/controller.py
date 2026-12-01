@@ -8,7 +8,7 @@ from .events import parse_progress
 from .jobs import ACTIVE
 from .reconciliation import collect_matches
 from .managed_cancel import request_running_cancel
-from .workflow import build_workflow
+from .workflow import build_workflow, validate_workflow
 
 
 def matching_prompt(entry, job):
@@ -23,8 +23,11 @@ def matching_prompt(entry, job):
         req = job['request']
         if entry[2] != build_workflow(req, job['id'], req.seed):
             return None
+        # Python equality conflates booleans, integers and floats. The same
+        # allowlisted graph contract used for submission must also hold here.
+        validate_workflow(entry[2])
         return pid
-    except (ValueError, TypeError, KeyError, IndexError):
+    except (ValueError, TypeError, KeyError, IndexError, RecursionError):
         return None
 
 
