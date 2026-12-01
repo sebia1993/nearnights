@@ -80,6 +80,7 @@ def build_qa(source_sha, output_parent):
     from .build_identity import write_build_identity, read_build_identity
     from .build_dependencies import inspect_build_dependencies
     from .frozen_notices import stage_notices, verify_notices
+    from .cpython_notice import observe_cpython_notice, stage_cpython_notice
     from .native_inventory import native_inventory
     from .native_versions import read_pe_versions
     from .build_native_runtime import observe_build_native_runtime
@@ -92,6 +93,7 @@ def build_qa(source_sha, output_parent):
     if versions != BUILD_VERSIONS:
         raise ValueError('Use the specified application/build dependency versions')
     dependency_evidence = inspect_build_dependencies()
+    cpython_notice = observe_cpython_notice(sys.base_prefix)
     native_runtime_evidence = observe_build_native_runtime()
     root = Path(__file__).resolve().parents[2]
     before = source_evidence(root, source_sha)
@@ -103,7 +105,8 @@ def build_qa(source_sha, output_parent):
     identity = write_build_identity(run, source_sha)
     argv[-1:-1] = ['--add-data', f'{identity}:studio/local_ai']
     notice_args, expected_notices = stage_notices(run, dependency_evidence)
-    argv[-1:-1] = notice_args
+    cpython_args, expected_cpython = stage_cpython_notice(run, cpython_notice)
+    argv[-1:-1] = notice_args + cpython_args
     subprocess.run(argv, cwd=root, check=True, timeout=1800)
     read_build_identity(run, source_sha)
     dist = run / 'dist'
@@ -113,12 +116,16 @@ def build_qa(source_sha, output_parent):
     file = inspect_exe(exe)
     archive = CArchiveReader(str(exe))
     native_members = native_inventory(archive, version_inspector=read_pe_versions)
-    frozen_notices = verify_notices(archive, expected_notices)
+    if expected_notices.keys() & expected_cpython.keys():
+        raise ValueError('Overlapping notice destinations')
+    frozen_notices = verify_notices(archive, {**expected_notices, **expected_cpython})
     if inspect_exe(exe) != file:
         raise ValueError('Executable changed during native inventory')
     after = source_evidence(root, source_sha)
     if before != after:
         raise ValueError('Source or host changed during build')
+    if cpython_notice != observe_cpython_notice(sys.base_prefix):
+        raise ValueError('Installed CPython notice changed during build')
     if dependency_evidence != inspect_build_dependencies():
         raise ValueError('Build dependency evidence changed during build')
     if native_runtime_evidence != observe_build_native_runtime():
@@ -129,8 +136,9 @@ def build_qa(source_sha, output_parent):
         'schema': 1, 'status': 'qa_build_only', 'source': after, 'file': file,
         'direct_dependency_versions': versions, 'gui_smoke_verified': False,
         'build_dependency_metadata': dependency_evidence,
-        'frozen_package_notices': frozen_notices,
-        'frozen_notice_scope': 'staged_installed_package_notices_only',
+        'frozen_package_notices': {name: frozen_notices[name] for name in expected_notices},
+        'frozen_cpython_notice': {name: frozen_notices[name] for name in expected_cpython},
+        'frozen_notice_scope': 'staged_installed_package_and_cpython_notices_only',
         'build_native_runtime': native_runtime_evidence,
         'native_archive_members': native_members,
         'native_inventory_scope': 'outer_pyinstaller_archive_only',
