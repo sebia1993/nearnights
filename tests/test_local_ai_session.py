@@ -389,6 +389,35 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(fixture.started.is_set())
         self.assertNotIn('stop', [name for name, _ in fixture.calls])
 
+    def test_explicit_suspension_releases_lease_and_preserves_unknown_and_queue(self):
+        for managed in (False, True):
+            with self.subTest(managed=managed):
+                fixture = Fixture(self.db, managed=managed)
+                rows = [dict(id='uncertain', status='unknown'),
+                        dict(id='next', status='queued')]
+                fixture.rows.extend(rows)
+                session = self.make_session(fixture)
+                session.start()
+                self.wait_state(session, 'ready')
+                session.submit('suspend_unknown', 'uncertain').result(timeout=5)
+                self.assertTrue(session.join(5))
+                self.assertEqual(session.state, 'closed')
+                self.assertEqual(fixture.rows, rows)
+                self.assertEqual('stop' in [name for name, _ in fixture.calls], managed)
+                with WorkerLease(self.db):
+                    pass
+
+    def test_suspension_rechecks_stale_selection_and_keeps_session_ready(self):
+        fixture = Fixture(self.db)
+        fixture.rows.append(dict(id='uncertain', status='running'))
+        session = self.make_session(fixture)
+        session.start()
+        self.wait_state(session, 'ready')
+        with self.assertRaises(RuntimeError):
+            session.submit('suspend_unknown', 'uncertain').result(timeout=5)
+        self.assertEqual(session.state, 'ready')
+        self.assertNotIn('stop', [name for name, _ in fixture.calls])
+
 
 if __name__ == '__main__':
     unittest.main()

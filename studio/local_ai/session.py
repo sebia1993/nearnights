@@ -14,7 +14,7 @@ class LocalAISession:
     keep the session alive until close has completed; there is no forced stop.
     """
 
-    _ARITY = {'models': 0, 'runtime_info': 0, 'verify_model': 1, 'jobs': 0, 'enqueue': 1, 'enqueue_verified': 1, 'cancel': 1, 'cancel_all': 0, 'recheck_unknown': 1, 'retry': 1, 'preview': 1, 'export': 2, 'close': 0}
+    _ARITY = {'models': 0, 'runtime_info': 0, 'verify_model': 1, 'jobs': 0, 'enqueue': 1, 'enqueue_verified': 1, 'cancel': 1, 'cancel_all': 0, 'recheck_unknown': 1, 'retry': 1, 'preview': 1, 'export': 2, 'suspend_unknown': 1, 'close': 0}
     _TERMINAL = frozenset(('completed', 'failed', 'cancelled'))
 
     def __init__(self, worker, runtime):
@@ -217,7 +217,20 @@ class LocalAISession:
         if action == 'export':
             from .results import export_result
             return export_result(controller.store, controller.output_store, *args)
-        # No close if a queued, running or unknown job may still require recovery.
+        if action == 'suspend_unknown':
+            from .suspend import suspend_unknown
+            # The worker owns the lease and will not tick again after success.
+            with self._lock:
+                self._state = 'closing'
+            try:
+                suspend_unknown(controller.store, self._runtime, *args)
+            except Exception:
+                with self._lock:
+                    self._state = 'ready'
+                raise
+            self._stop.set()
+            return
+        # No ordinary close if a queued, running or unknown job may still require recovery.
         if any(row['status'] not in self._TERMINAL for row in controller.store.list_jobs()):
             raise RuntimeError('Finish or safely cancel unfinished jobs before closing')
         with self._lock:

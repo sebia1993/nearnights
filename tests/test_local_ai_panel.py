@@ -323,6 +323,24 @@ class PanelTests(unittest.TestCase):
         self.assertFalse(any(a == 'close' for a, _ in self.session.calls))
         self.assertEqual(str(self.panel.generate_button['state']), 'disabled')
 
+    def test_unknown_disconnect_requires_confirmation_and_waits_for_worker(self):
+        job = dict(id='u', status='unknown', cancel_requested=True,
+                   request=SimpleNamespace(seed=7, steps=20))
+        self.panel.show_jobs([job])
+        with patch('studio.local_ai.panel.messagebox.askyesno', return_value=False):
+            self.panel.disconnect()
+        self.assertFalse(any(a in ('suspend_unknown', 'close') for a, _ in self.session.calls))
+        with patch('studio.local_ai.panel.messagebox.askyesno', return_value=True):
+            self.assertFalse(self.panel.can_exit())
+            self.assertFalse(self.panel.can_exit())
+        self.assertEqual([x for x in self.session.calls if x[0] == 'suspend_unknown'],
+                         [('suspend_unknown', ('u',))])
+        self.assertEqual(str(self.panel.generate_button['state']), 'disabled')
+        self.session.pending['suspend_unknown'].set_result(None)
+        self.session.state = 'closed'
+        self.panel.poll_once()
+        self.assertTrue(self.panel.can_exit())
+
     def test_generation_error_does_not_auto_retry(self):
         self.panel.original.insert('1.0', 'test')
         self.panel.vars['model_id'].set('base.safetensors')
