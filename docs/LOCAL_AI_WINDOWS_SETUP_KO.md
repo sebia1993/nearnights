@@ -61,7 +61,7 @@ GPU 또는 오프라인 검증을 CPU smoke/CI로 대체하지 않는다. 실제
 
 이 절차는 **앱 단일 EXE 제작과 호스팅 CI의 실행 검증** 전용이다. 실제 RTX/CPU/오프라인/사용자 PC 검증 또는 배포 승인과는 다르다. 배포 파일이나 다운로드 링크가 아직 없는 상태에서 사용자에게 빌드를 요구하지 않는다.
 
-깨끗한 정확한 후보 SHA의 Windows AMD64 Python 3.12 가상환경에서 직접 빌드 의존성을 설치하고 소스 밖 기존 디렉터리를 지정한다. PyInstaller 6.11.1로 C 호스팅 Windows Server 2025 앱 전용 빌드와 GUI 기동 검증을 완료했다. 실제 엔진 및 물리 Windows 11 호환성은 미확정이다. 직접 의존성 핀은 전체 전이 의존성/라이선스 검증을 대신하지 않는다.
+깨끗한 정확한 후보 SHA의 Windows AMD64 Python 3.12 가상환경에서 직접 빌드 의존성을 설치하고 소스 밖 기존 디렉터리를 지정한다. 최초 호스팅 관측은 PyInstaller 6.11.1이었으며, 현재 고정 빌드 요구사항은 PyInstaller 6.22.1 / Pillow 13.0.0 / websockets 16.0이다. 정확한 최종 후보의 보안·라이선스 검토 및 빌드는 별도 필요하다. 실제 엔진 및 물리 Windows 11 호환성은 미확정이다. 직접 의존성 핀은 전체 전이 의존성/라이선스 검증을 대신하지 않는다.
 
     .\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r requirements-local-ai-build.txt
     .\.venv\Scripts\python.exe -m studio --smoke-local-ai-resources
@@ -143,7 +143,7 @@ POST 응답 또는 복구 중 다른 로컬 작업에 이미 연결된 Prompt ID
 
 실제 사용자 환경에서 시험 시 위 CPU/RTX CLI 및 파일 대조 방법을 각각 적용하고, 별도의 테스트 폴더/전용 인스턴스만 사용한다.
 - 4장: 1024px/20 steps 등 선택한 설정과 고정 시작 seed를 기록, 4개 고유 job ID 및 증가 seed, 한 번에 한 이미지 처리, PNG/manifest/DB 일치 확인. 동일 seed 재실행은 이미지 비교용이며 bitwise 동일성을 요구하지 않는다.
-- 취소/재시작: 전용 테스트 큐에서 대기 취소, 실행 중 취소 요청, 안전한 종료/재접속 및 작업 상태 대조. 관리형 실행 중 즉시 interrupt는 아직 개발/검증 미완료이므로 성공으로 기입하지 않는다. 공유 서버/타인 작업은 강제 종료하지 않는다.
+- 취소/재시작: 전용 테스트 큐에서 대기 취소, 실행 중 취소 요청, 안전한 종료/재접속 및 작업 상태 대조. 관리형 선택 작업 취소는 검토된 v0.46.0 소스와 소유권 확인 경로만 지원하며 실제 장비 시험 전 성공으로 기입하지 않는다. 공유 서버/타인 작업은 강제 종료하지 않는다.
 - 오프라인: 런타임/모델을 공식 출처에서 미리 준비한 뒤 외부 네트워크만 차단하고 loopback 유지. 실제 생성, 파일 저장, 시간대와 외부 네트워크 차단 방법을 기록하고 복구한다. 앱에서 네트워크 설정을 변경하지 않는다.
 - 외장 저장장치: 테스트 전 데이터 백업. 작업과 런타임을 정상 종료하고 파일 핸들이 닫힌 후 안전 제거/재연결, 드라이브 문자가 변경되면 설정을 재확인한다. 누락 시 자동 경로 생성/기존 파일 덮어쓰기 없이 실패하는지와 정상 재연결 후 모델 로딩/생성을 별도 기록한다. 실제 쓰기 중 물리 분리는 데이터 손상 위험이 있으므로 하지 않는다.
 - 제출: 해당 run 전체의 JSON, PNG, manifest, jobs.db 및 종료 후 보조 파일, 로그, 실제 장치/드라이버/VRAM, 모델 SHA 및 공식 runtime release/commit, OS 빌드, 성능 관측. 원본은 보존하고 개인정보가 없는 사본을 전달한다. 실패·미실행·통과를 구분한다. 현재 다운로드 후보가 없으므로 이 절차는 시험 준비용이다.
@@ -170,3 +170,21 @@ POST 응답 또는 복구 중 다른 로컬 작업에 이미 연결된 Prompt ID
 
 ### 닫힌 CPU/RTX 작업 DB 검토 보강
 검토 도구는 manifest와 DB JSON의 데이터 타입까지 대조하고 비유한 숫자를 거부하며 검사 직후 DB의 닫힌 스냅샷을 다시 확인합니다. 검토 중 DB 변경 또는 보조 파일이 생기면 성공으로 처리하지 않습니다. 원본과 로그를 보존하고 정상 종료한 테스트 폴더에서 다시 검사합니다. 이는 파일 일치 검사이며 실제 생성 검증은 별도입니다.
+
+
+### GUI 시험 데이터 격리 (개발자 QA 파일 전달 후에만)
+실제 다운로드 가능한 후보가 생긴 후, 기존 NearNights 앱과 테스트 인스턴스를 모두 정상 종료한 상태에서 PowerShell의 자식 프로세스 환경만 분리합니다. 아래는 예시이며 QA 전용으로 새 빈 폴더를 사용하고 실제 후보 경로/SHA를 대조하세요. 운영 jobs.db를 이동하거나 삭제하지 않습니다. 기존 Blender 설정도 해당 프로세스에서는 새 사용자 설정으로 초기화될 수 있습니다.
+
+```powershell
+$qa = Join-Path $env:TEMP ('NearNights-QA-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $qa | Out-Null
+$oldLocal = $env:LOCALAPPDATA
+try {
+    $env:LOCALAPPDATA = $qa
+    Start-Process -FilePath '.\\NearNightsStudio-LocalAI.exe' -Wait
+} finally {
+    $env:LOCALAPPDATA = $oldLocal
+}
+$LedgerDir = Join-Path $qa 'NearNights\\LocalAI'
+```
+별도로 새 로컬 출력 폴더와 사용하지 않는 loopback 포트를 선택합니다. $LedgerDir 아래 설정/DB/로그를 보존하며, 4장 시험 후 기존 batch_review 명령을 실행합니다. 실제 GUI·장치 및 EXE 동작은 미검증. 현재 공개 다운로드 가능한 QA EXE 없음.

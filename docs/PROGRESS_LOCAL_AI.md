@@ -540,3 +540,122 @@
 - Actual Windows regression: temporary LOCALAPPDATA uses RUNNER~1 short name, canonical path guard returns runneradmin long name. Updated round-trip assertion to require exact canonical destination AND samefile identity, retained all persisted values/schema checks, no guard or acceptance gate removed. Additionally explicit config file read/write bypassed the new local drive guard; now both default/explicit file locations go through resolve_local_path before open/mkdir, parent checked and redirected leaf/symlink rejected. No dependency/workflow changes.
 - Isolated Linux Python 3.13.5: exact baseline config/local_paths/test/storage_guard blobs verified; new mapped read/write tests RED (1 failure, 1 error), GREEN 9/9 configuration tests in 0.019 s; compileall passed. Tested source/test blobs ce2bca0c73a014deb31675e1500f74bcf9706df8 / 7ae614c1bc69c729e02955fea35c0103746d7a7d. Windows drive type simulated; actual short-name reproduction evidence from failed Windows run. Full local Git unavailable (DNS); next exact Windows regression required. No QA rebuild marker.
 - Implementation 20%, package verification 0%, each +0 pp; exact baseline acceptance groups 0/12 (regression now failed, QA skipped), prior green SHA 91a5842c71c84748932fcf8162019edac22ee3ce 462/462 historical only. Quality 1/2/3/5/6/8/10 partial, 4 failed baseline, 7 actual user pending, 9 historical hosted QA only, 11 unresolved (native security and app redistribution), 12 blocked. Severity census unknown. Actual CPU/RTX/offline/physical drive/model loading user pending. No QA asset/download/release/mail; C-specific email authorization unresolved. Next: exact Windows regression, then independent package criteria, vetted native security remediation and redistribution clearance. Other branches/releases/guide/automations untouched.
+
+
+## 2026-12-02 10:31 KST — 마감 기준 v1 — 고정 요구사항
+
+NN-C-003 사용자 승인 개편. 기준 제품 소스 `90fa36c8de9c4245e989af006ca95ad85cb71d2c` (이번 변경은 문서만; 기존 paths-ignore 적용, 코드/워크플로 변경 없음). 공통 v2.7 원본/AGENTS/명세/계획/HEAD·diff/Actions/PR·Issue(없음)/releases(v0.1.0, v0.2.0) 확인. 초기 RED 46220295096 startup_failure(실제 RED 실행 아님). 최신 [CI 46778975457](https://github.com/sebia1993/nearnights/actions/runs/46778975457), unit 143111829198 실제 로그: Ran 472 tests in 48.212s, OK; compile 및 전체 단계 성공, QA skipped. 이전 469/470 실패 해소. Git 원격 DNS 불가로 로컬 전체 회귀 재실행하지 않음.
+
+### 고정 요구사항 및 배점 (v1)
+승인된 6개 패키지 가중치 유지, 패키지 내 균등 배점. 완료 행만 점수 인정; 부분/근거 부족 0점, 사용자 실제 검증은 소스 완료 판정과 별개. 아래 증거 파일 경로는 별도 접두사 없는 .py는 studio/local_ai/, test_*.py는 tests/에 위치하며 모두 위 정확한 제품 SHA 기준. 개발자 D/U 검증 ID는 아래 고정 표. 기존 계획서는 변경하지 않는다. 분모 변경 시 명세 근거와 비교 영향 명시. 기준 재설정이며 20% 대비 증가분을 신규 구현으로 계산하지 않음. 93.8% 추정치는 사용하지 않음.
+
+#### R 실행 환경 — 15점, 5개 균등 (15/5점/항목)
+
+| ID | 구현 완료 조건 | 상태 | 근거/종료 조건 | 개발자 | 사용자 |
+|---|---|---|---|---|---|
+| R01 | LOCALAPPDATA 설정 및 절대 로컬 경로, 포트/프로필 검사·원자 저장 | 완료 | config.py, local_paths.py; test_local_ai_config.py, test_local_ai_local_paths.py | D02 | U01,U08 |
+| R02 | Portable/Manual 고정 argv, loopback/오프라인/custom-node 제한, 외부 프로세스 DLL 분리, 소유 시작·정지 | 완료 | config.py, runtime.py, external_launch.py, endpoint_owner.py; test_local_ai_runtime.py, test_local_ai_external_launch.py, test_local_ai_managed_start_owner.py | D02 | U01,U02,U07 |
+| R03 | 포트 충돌/health·identity 확인, CPU/GPU 선택, 자동 CPU 전환 금지, 공식 후보 버전 및 장치 관측/실제 lock 대기 | 완료 | runtime.py, managed_cancel.py, runtime_evidence.py, runtime.lock.json; test_local_ai_runtime_evidence.py, test_local_ai_runtime.py | D02 | U02,U03,U04,U09 |
+| R04 | 런타임/모델/출력 경로와 DB 세션 바인딩, 재연결 안전성 및 외장 모델 별도 설정 | 완료 | binding.py, config.py, session.py; test_local_ai_binding.py, test_local_ai_model_paths.py | D02 | U06,U08 |
+| R05 | 로컬 진단 로그 및 보존/크기 한도, 민감 프롬프트 노출 방지, 실패 시 로그/리소스 안전성 | 부분 | runtime.py:start() 현재 직접 무제한 stdout 파일, session.py 오류 타입만 표시. 원본 작업 상태 보존; 제한/보존·진단 정책 미완료 | D04 | U06,U09 |
+
+#### A API/SDXL — 20점, 5개 균등 (20/5점/항목)
+
+| ID | 구현 완료 조건 | 상태 | 근거/종료 조건 | 개발자 | 사용자 |
+|---|---|---|---|---|---|
+| A01 | 원문/전달/negative 텍스트 및 전체 숫자 경계·seed overflow 검사 | 완료 | workflow.py; test_local_ai_workflow.py | D03 | U03,U04,U05 |
+| A02 | 고정 SDXL core-node topology, euler/normal, batch_size=1, 생성 namespace, 임의 workflow 거부 | 완료 | workflow.py, workflows/sdxl-text-to-image.json; test_local_ai_workflow.py | D03 | U03,U04 |
+| A03 | loopback HTTP 전용, 직접 연결/redirect 금지, 응답 크기/timeout/JSON 및 endpoint 소유 확인 | 완료 | client.py, engine_json.py; test_local_ai_client.py, test_local_ai_managed_http_owner.py | D03 | U07 |
+| A04 | system_stats/object_info/prompt/history/queue/view 계약과 모델 옵션·출력 참조 검사 | 완료 | client.py, models.py; test_local_ai_client.py, test_local_ai_models.py | D03 | U02,U03,U04 |
+| A05 | POST 결과 불명확 시 예외 구분, 자동 재전송 금지, 명확한 실패·OOM 분류 | 완료 | client.py, execution_failure.py; test_local_ai_client.py, test_local_ai_execution_failure.py | D03 | U06,U09 |
+
+#### Q 영속 큐 — 20점, 6개 균등 (20/6점/항목)
+
+| ID | 구현 완료 조건 | 상태 | 근거/종료 조건 | 개발자 | 사용자 |
+|---|---|---|---|---|---|
+| Q01 | SQLite WAL/트랜잭션, UUID·배치 순번/증가 seed, 상태 전이 및 DB 쓰기 보호 | 완료 | jobs.py, lease.py; test_local_ai_jobs.py, test_local_ai_lease.py | D04 | U05,U06 |
+| Q02 | 단일 활성 작업 및 워커 소유권, 큐 제한/실행 의도 영속화, 후속 실행 차단 | 완료 | jobs.py, controller.py, transport.py, session.py; test_local_ai_jobs.py, test_local_ai_controller.py, test_local_ai_session.py | D04 | U05 |
+| Q03 | WS client/prompt 필터 및 실제 step, 연결 재시도 및 HTTP reconcile fallback | 완료 | transport.py, events.py, reconciliation.py; test_local_ai_transport.py, test_local_ai_reconciliation.py | D03,D04 | U05,U06 |
+| Q04 | 로컬/서버 대기 취소, 공유 실행 보호 및 관리형 선택 취소의 안전한 종결 | 부분 | controller.py:reconcile(), managed_cancel.py, client.py:delete_pending(); test_local_ai_managed_cancel.py. /queue 삭제 ACK에 terminal evidence가 없으면 unknown이 영구 잔류 가능; 관리형 취소 실제 검증은 별도 | D04 | U06 |
+| Q05 | 서버/앱 재시작 및 unknown 복구: 일치 증거 채택, 증거 유실 시 명시적 안전 복구/종료 절차 | 부분 | unknown_recovery.py, reconciliation.py, session.py; test_local_ai_unknown_recovery.py. 유일 증거 복구는 구현, 증거 소실 시 기존 큐를 안전하게 보존하면서 재개하는 경로 미확정 | D04 | U06 |
+| Q06 | 실패/취소 재시도 새 UUID, 원 설정/seed/이력 유지·공식 검사 재실시, OOM 배치 중단 | 완료 | jobs.py, verified_enqueue.py, execution_failure.py; test_local_ai_verified_retry.py, test_local_ai_execution_failure.py | D04 | U05,U06,U09 |
+
+#### O 출력·모델 관리 — 15점, 6개 균등 (15/6점/항목)
+
+| ID | 구현 완료 조건 | 상태 | 근거/종료 조건 | 개발자 | 사용자 |
+|---|---|---|---|---|---|
+| O01 | safetensors 로컬 inventory, 경로/헤더/파일 식별, 기존 모델 읽기 전용 | 완료 | models.py, config.py; test_local_ai_models.py, test_local_ai_model_paths.py | D05 | U08 |
+| O02 | 공식 SDXL source/revision/hash/크기/라이선스 및 사용자 동의; 일반 미검증 모델 표시, 실제 로딩과 구분 | 완료 | provenance.py, preflight.py, verified_enqueue.py, panel.py; test_local_ai_provenance.py, test_local_ai_verified_batch.py | D05 | U02,U03,U04 |
+| O03 | PNG 크기/해상도/CRC/디코딩/예상 출력, 원자 저장, 부분 출력 완료 금지 | 완료 | outputs.py, controller.py; test_local_ai_outputs.py, test_local_ai_controller.py | D05 | U03,U04,U08 |
+| O04 | 외장 경로/공백/한글/권한/저장 부족·폴더 교체·충돌 및 원본 보호 | 완료 | storage_guard.py, local_paths.py, outputs.py, export_io.py; test_local_ai_storage_guard.py, test_local_ai_export_io.py | D05 | U08 |
+| O05 | 원문/전달/negative/설정, 모델·런타임 관측, 상태/시간/파일 해시/DB 및 manifest, 미검증 명시 | 완료 | observations.py, output_manifest.py, jobs.py, outputs.py; test_local_ai_observations.py, test_local_ai_output_manifest.py | D05 | U03,U04,U05 |
+| O06 | 갤러리와 영속 썸네일, 무결성 검증, PNG/JPEG(95) 내보내기 및 원본 보존 | 완료 | gallery.py, results.py, outputs.py; test_local_ai_results.py, test_local_ai_gallery_identity.py, test_local_ai_thumbnail_read.py | D05 | U05 |
+
+#### G Windows GUI — 15점, 6개 균등 (15/6점/항목)
+
+| ID | 구현 완료 조건 | 상태 | 근거/종료 조건 | 개발자 | 사용자 |
+|---|---|---|---|---|---|
+| G01 | 기존 Blender 탭/진입 유지, 별도 Local AI 탭과 소스 앱 smoke | 완료 | studio/gui.py, studio/__main__.py; test_studio.py, test_local_ai_ui.py | D06 | U01 |
+| G02 | 첫 실행 설정/공식 설치 안내, 설치·모델·포트·프로필·출력 선택/명시 연결 | 완료 | setup_wizard.py, panel.py, docs/LOCAL_AI_WINDOWS_SETUP_KO.md; test_local_ai_ui.py | D06 | U01,U02 |
+| G03 | 프롬프트 원문/전달 편집, preset/직접 입력/seed random/수량/steps/CFG/모델 선택 | 완료 | panel.py, options.py; test_local_ai_panel.py, test_local_ai_options.py | D06 | U04,U05 |
+| G04 | UI thread 분리, bounded 명령 큐, 작업별/배치별 실제 진행률, 오류 안내/무근거 ETA 금지 | 완료 | panel.py, session.py, batch_summary.py, queue_status.py; test_local_ai_panel.py, test_local_ai_batch_summary.py, test_local_ai_queue_wait.py | D06 | U05,U09 |
+| G05 | 선택 작업 이미지 미리보기/내보내기/재시도 및 모델 검사/사용권 UI | 완료 | panel.py, results.py; test_local_ai_panel.py, test_local_ai_results.py, test_local_ai_verified_retry.py | D06 | U05 |
+| G06 | 닫기/대기·관리형 취소 선택, 공유 서버 종료 금지 및 증거 유실 unknown에서 안전한 UI 종료/재접속 | 부분 | studio/gui.py, panel.py:can_exit(), session.py:close. 기존 기다림/취소 구현, Q05 해결 전 unknown에서 정상 종료 불가 | D04,D06 | U06 |
+
+#### P 검증·EXE — 15점, 6개 균등 (15/6점/항목)
+
+| ID | 구현 완료 조건 | 상태 | 근거/종료 조건 | 개발자 | 사용자 |
+|---|---|---|---|---|---|
+| P01 | Python 3.12 x64 앱 전용 단일 EXE 빌드 레시피, 고정 앱/빌드 의존성, 외부 모델/런타임 제외 | 완료 | scripts/build-local-ai.ps1, requirements-local-ai*.txt, qa_build.py; test_local_ai_qa_build.py | D07 | U01 |
+| P02 | 실제 CPU/RTX 검증용 명령 및 소스 SHA/실제 PNG/런타임 증거 수집 코드 | 완료 | cpu_smoke.py, source_evidence.py; test_local_ai_cpu_smoke_integration.py, test_local_ai_rtx_smoke.py | D09 | U02,U03,U04 |
+| P03 | 사용자 시험 절차/체크리스트/격리 데이터 경로·오프라인/외장/취소/로그·JSON/성능 수동 수집 안내 | 완료 | docs/LOCAL_AI_WINDOWS_SETUP_KO.md (이번 가이드 정정); 배포 파일 미제공 표시 | D09 | U01,U05,U06,U07,U08,U09 |
+| P04 | 증거 PNG/manifest/DB/배치 검토 및 실제 검증과 파일 일치 구분 | 완료 | smoke_review.py, ledger_review.py, batch_review.py; test_local_ai_cpu_smoke_integration.py, test_local_ai_rtx_review.py, test_local_ai_batch_review_integration.py | D09 | U03,U04,U05 |
+| P05 | Windows CI 전체 회귀/선택 QA 빌드, PE·소스 SHA·해시·리소스 기동·동봉 구성/notice 검사 코드 | 완료 | .github/workflows/local-ai-checks.yml, qa_build.py, native_inventory.py, frozen_notices.py; test_local_ai_qa_build.py, test_local_ai_frozen_native_runtime.py | D01,D07 | U01 |
+| P06 | 보안 수정된 지원 중인 native toolchain의 고정 빌드 구성 및 완전한 재배포 notice 준비 | 부분 | requirements-local-ai-build.txt, qa_build.py; 3.12.10 기반 OpenSSL 3.0.16/SQLite 3.49.1, CPython 소스 빌드 또는 출처 검증된 동일 계열 후보 확정/패치·notice 누락 해결 필요; 배포 허가는 별도 X01 | D08,D10 | — |
+
+**신규 소스 구현률 85.3% (29/34개 완료)**; 개발자 검증 6/10 (60%); 실제 사용자 0/9 (0%, 전부 대기). 새 지표 증감은 기준 재설정으로 비교 불가. 기존 이진 패키지 구현 20%, 검증 0% 비교용 보존; 기존 12개 필수 수락 그룹 현재 소스 1/12(회귀만, 직전 0/12 대비 +1개). 테스트 수를 점수로 환산하지 않음.
+
+| 패키지 | 완료/전체 | 구현률 | 반영점수 |
+|---|---:|---:|---:|
+| 실행 환경 | 4/5 | 80.0% | 12.000/15 |
+| API/SDXL | 5/5 | 100.0% | 20.000/20 |
+| 영속 큐 | 4/6 | 66.7% | 13.333/20 |
+| 출력·모델 관리 | 6/6 | 100.0% | 15.000/15 |
+| Windows GUI | 5/6 | 83.3% | 12.500/15 |
+| 검증·EXE | 5/6 | 83.3% | 12.500/15 |
+
+### 개발자 검증 고정 분모
+| ID | 조건 | 결과 | 근거 |
+|---|---|---|---|
+| D01 | 현재 SHA Windows compile 및 B+C 전체 회귀 | 통과 | 46778975457, 472/472, 48.212s |
+| D02 | 런타임/설정/소유권/세션 바인딩 모의·단위 계약 | 통과 | 46778975457 unit 명시 단계 및 전체 회귀 |
+| D03 | SDXL/HTTP/WS 모의 서버 계약·경계/응답/timeout | 통과 | 46778975457 unit 및 전체 회귀; 실제 엔진 제외 |
+| D04 | 큐의 취소·재시작·unknown 안전 종결, 로그 한도 및 회복/장애 주입 전체 | 부분 | 현재 CI 통과, R05/Q04/Q05/G06 미완료 |
+| D05 | 합성 PNG/DB, 경로/저장·모델 해시·manifest/내보내기 장애 시험 | 통과 | 46778975457 unit 및 전체 회귀; 물리 저장장치 제외 |
+| D06 | 호스팅 소스 GUI smoke 및 기존 GUI/adapter 요구사항 | 통과 | 46778975457 Combined application startup smoke 및 panel/UI tests; G06 복구 종결은 D04에서만 계상 |
+| D07 | 동일 최종 소스 SHA EXE build/PE/내장 자원/GUI/해시/negative SHA | 대기 | 현재 QA skipped; fcc43283 호스팅 성공은 역사적 |
+| D08 | 직접·전이·native 보안 검토/지원 버전 고정 및 필수 수정 | 차단 | OpenSSL EOL/SQLite 보안 및 WAL 검토 |
+| D09 | CPU/RTX·4장 제출 도구 합성 통합/파일 일치 및 사용자 가이드 | 통과 | 46778975457 전체 회귀에 CPU/RTX/배치 증거 테스트; 실제 실행 별도 |
+| D10 | 최종 구성품 라이선스/고지, 복구·롤백 및 배포용 파일 준비 | 부분 | 기존 notice 일부, native 완전성/복구 증거 미확정; 원저작권 허가는 X01 |
+
+### 사용자 실제 검증 고정 분모
+| ID | 조건 | 결과 |
+|---|---|---|
+| U01 | 물리 Win11 clean x64 EXE 실행/기존 Blender 렌더/관리형 시작·종료 및 기존 서버 연결 | 사용자 검증 대기 |
+| U02 | 공식 런타임 release/commit, Python/Torch/backend, 실제 모델 SHA/라이선스·로딩 확인 및 runtime.lock 확정 | 사용자 검증 대기 |
+| U03 | 실제 SDXL CPU 512px 1 step | 사용자 검증 대기 |
+| U04 | 물리 NVIDIA RTX Win11 1024px 20 steps | 사용자 검증 대기 |
+| U05 | 4장 직렬/seed/재현 비교, PNG/thumbnail/manifest 및 재시도 | 사용자 검증 대기 |
+| U06 | 실제 대기·실행 취소/공유 작업 보호, 재시작·unknown 복구 | 사용자 검증 대기 |
+| U07 | 외부 네트워크 차단 후 loopback 생성 | 사용자 검증 대기 |
+| U08 | 물리 외장 HDD/SSD 분리·재연결, 모델 로딩/출력·한글/공백/권한 | 사용자 검증 대기 |
+| U09 | 실제 성능/peak RAM·VRAM, 메모리 오류/저사양·AMD/Intel 조건부, 시각적 수락(상업적 적합성 별도) | 사용자 검증 대기 |
+
+외부 게이트 X01: 원저작권자 C QA 재배포 허가 및 포함 구성품 재배포 조건(미확인); X02: 권한 충족 후 실제 GitHub QA 자산 게시 및 직접 다운로드 크기/SHA 검증(미실행); X03: 모든 기존 실제 및 최종 필수 게이트 후 정식 릴리스(차단); X04: C 메일 별도 승인/수신자 확인(미승인, 발송 금지). 이들은 코드 구현 점수와 혼합하지 않음.
+
+### 이번 실행에서 확정한 필수 잔여 작업 (비필수 추가 개발 금지)
+- R05: 엔진 로그 무제한 증가 및 민감정보 위험. 고정된 로컬 보존 한도 및 안전한 정리, 진단 정책 구현/관련 TDD. 기존 DB·원본 보존. 
+- Q04/Q05/G06: 현재 /queue 200은 삭제 성공 여부를 반환하지 않음([공식 v0.46.0 server.py](https://github.com/Comfy-Org/ComfyUI/blob/v0.46.0/server.py)); 대기 작업이 삭제된 뒤 queue/history 모두 비면 unknown 지속, close가 막힘. 공유 서버의 글로벌 interrupt나 단순 부재를 성공으로 간주하지 말 것. 정확한 관리형 single-job 취소 응답·터미널 증거/경합 확인, 증거 소실 시 작업을 재전송하지 않는 명시적인 안전 종료·복구 절차를 구현하고 테스트. 실제 엔진 확인 U06 별도. 위험도 높음(큐 진행 차단), 실제 발생 여부 미검증. 
+- P06/D08/D10: [CPython 3.12.16](https://www.python.org/downloads/release/python-31216/)는 소스 전용, 3.12.10이 마지막 공식 Windows installer. 기존 관측 3.12.10 EXE에는 OpenSSL 3.0.16 및 SQLite 3.49.1. [OpenSSL 공식 EOL](https://mirror.openssl-library.org/post/2026-09-16-eol30/) 3.0 공개 지원 2026-09-07 종료; 같은 3.0 패치만으로 지원 문제 해결 불가. [공식 source](https://openssl-library.org/source/)에서 3.5 LTS 3.5.9 후보(2030-04-08까지 지원), [SQLite chronology](https://www.sqlite.org/chronology.html) 3.50.8/3.53.6 등 보안 유지보수 후보, [SQLite CVE](https://www.sqlite.org/cves.html) 및 [WAL fix](https://www.sqlite.org/releaselog/3_51_3.html) 확인. SQLite WAL 사용 코드라 WAL reset 및 동시 접근 영향 평가 필요. SQL injection/FTS5/ZIP 조건부 취약점은 앱의 고정 SQL/로컬 DB 사용과 별개로 영향 분석; 실제 악용 판정 아님. 우선 3.12.16 공식 소스 및 PCbuild 외부 입력의 SHA/서명, 3.5 LTS/수정 SQLite를 지원하는 빌드 경로와 Tcl/Tk·PyInstaller 호환성 검토 후 정확한 환경 고정/회귀; upstream 기본 외부 dependency 핀이 낡아 단순 재빌드 불충분. 신뢰 가능한 동일 계열 빌드 대안도 출처·정확한 digest·notice·호환 검증 후만 사용. 검증 없이 DLL 치환하거나 Python 주 버전을 변경하지 말 것. 
+- 사용자 시험 가이드의 낡은 PyInstaller 버전 및 4장 QA용 LOCALAPPDATA 격리 명령 정정. 별도 개발 파일이나 증거 도구 추가 없음. 이번 단계는 고정 기준 수립과 문서 마감, 소스 신규 구현 성과 0개; 다음 실행은 R05/Q04/Q05/G06 및 P06의 종료 조건을 위험도 기반으로 묶어 실제 코드 개발/TDD. 
+- 품질 12영역: 1 부분, 2 부분, 3 부분, 4 통과(정확한 SHA), 5 부분, 6 부분, 7 사용자 대기, 8 부분(R05), 9 역사적 QA/현재 후보 대기, 10 부분, 11 차단, 12 차단. 전체 결함 심각도별 전수 집계 미확정; 확인한 필수 소스 잔여 5행(동일 원인 공유 가능, 결함 개수와 동일하지 않음). QA 파일 없음/다운로드 미검증/정식 릴리스 없음/메일 미발송. 다른 브랜치·공통 지침·기존 릴리스·자동화 불변.
