@@ -57,6 +57,19 @@ def validate_versions(python, openssl, sqlite, tcl, os_name, machine, pointer_by
                          + '; '.join(mismatches))
 
 
+def openssl_release(info, number, text):
+    """Decode OpenSSL 3's 0xMNN00PP0 and cross-check loaded runtime reports."""
+    if (type(number) is not int or not 0 <= number <= 0xffffffff
+            or number >> 28 != 3 or number & 0x000ff00f):
+        raise ValueError('Expected a released OpenSSL 3 runtime')
+    major, minor, patch = number >> 28, (number >> 20) & 0xff, (number >> 4) & 0xff
+    expected_info = (major, minor, 0, patch, 0)
+    expected_text = f'OpenSSL {major}.{minor}.{patch}'
+    if tuple(info) != expected_info or not (text == expected_text or text.startswith(expected_text + ' ')):
+        raise ValueError('Inconsistent OpenSSL runtime version reports')
+    return major, minor, patch
+
+
 def check_runtime():
     import platform
     import sqlite3
@@ -65,7 +78,8 @@ def check_runtime():
     import sys
     import tkinter
 
-    validate_versions(sys.version_info[:3], ssl.OPENSSL_VERSION_INFO[:3], sqlite3.sqlite_version,
+    openssl = openssl_release(ssl.OPENSSL_VERSION_INFO, ssl.OPENSSL_VERSION_NUMBER, ssl.OPENSSL_VERSION)
+    validate_versions(sys.version_info[:3], openssl, sqlite3.sqlite_version,
                       tkinter.Tcl().call('info', 'patchlevel'), sys.platform,
                       platform.machine(), struct.calcsize('P'))
 
