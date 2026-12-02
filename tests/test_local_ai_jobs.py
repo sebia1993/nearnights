@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -141,6 +142,42 @@ class JobStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.bind_prompt(second, prompt)
         self.assertEqual(self.store.get(second)['status'], 'unknown')
+
+    def test_quiescent_ledger_backup_and_restore(self):
+        first, second = self.store.enqueue(replace(self.request, count=2))
+        output = self.path.parent / 'existing-output.png'
+        output.write_bytes(b'unchanged synthetic output')
+        self.assertEqual(self.store.claim_next()['id'], first)
+        self.store.bind_prompt(first, str(uuid.uuid4()))
+        self.store.mark_running(first)
+        self.store.mark_completed(first, str(output))
+        self.store.request_cancel(second)
+        expected = self.store.list_jobs()
+        self.assertIsNone(self.store.claim_next())
+        # All JobStore connections are closed between calls; never copy a live WAL.
+        with closing(sqlite3.connect(self.path)) as conn:
+            self.assertEqual(conn.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0], 0)
+        for suffix in ('-wal', '-shm', '-journal'):
+            self.assertFalse(Path(str(self.path) + suffix).exists())
+        backup = self.path.parent / 'backup' / 'jobs.db'
+        backup.parent.mkdir()
+        shutil.copy2(self.path, backup)
+        backup_bytes = backup.read_bytes()
+
+        # Keep the newer ledger intact and restore into a separate location.
+        newer = self.store.enqueue(replace(self.request, count=1))[0]
+        restored_path = self.path.parent / 'restored' / 'jobs.db'
+        restored_path.parent.mkdir()
+        shutil.copy2(backup, restored_path)
+        restored = JobStore(restored_path)
+        self.assertEqual(restored.list_jobs(), expected)
+        self.assertIsNone(restored.claim_next())
+        with closing(sqlite3.connect(restored_path)) as conn:
+            self.assertEqual(conn.execute('PRAGMA integrity_check').fetchall(), [('ok',)])
+            self.assertEqual(conn.execute('PRAGMA foreign_key_check').fetchall(), [])
+        self.assertEqual(self.store.get(newer)['status'], 'queued')
+        self.assertEqual(backup.read_bytes(), backup_bytes)
+        self.assertEqual(output.read_bytes(), b'unchanged synthetic output')
 
     def test_invalid_request_and_unknown_job_never_mutate(self):
         with self.assertRaises(ValueError):
