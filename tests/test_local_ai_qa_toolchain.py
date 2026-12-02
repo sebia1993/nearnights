@@ -53,3 +53,11 @@ class ToolchainTests(unittest.TestCase):
             bad[index] = value
             with self.subTest(index=index), self.assertRaises(ValueError):
                 validate_versions(*bad)
+
+    def test_runtime_mismatch_reports_every_observed_field(self):
+        with self.assertRaises(ValueError) as caught:
+            validate_versions((3, 12, 16), (3, 0, 16), '3.54.1', '8.6.13', 'win32', 'AMD64', 8)
+        message = str(caught.exception)
+        self.assertIn('OpenSSL expected (3, 5, 10), observed (3, 0, 16)', message)
+        self.assertIn("Tcl expected '8.6.15', observed '8.6.13'", message)
+        self.assertNotIn('SQLite expected', message)

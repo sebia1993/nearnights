@@ -40,10 +40,21 @@ def verify_and_extract(archive, dest, size=SIZE, digest=SHA256):
 
 
 def validate_versions(python, openssl, sqlite, tcl, os_name, machine, pointer_bytes):
-    if (tuple(python) != (3, 12, 16) or tuple(openssl) != (3, 5, 10)
-            or sqlite != '3.54.1' or tcl != '8.6.15' or os_name != 'win32'
-            or machine.upper() not in ('AMD64', 'X86_64') or pointer_bytes != 8):
-        raise ValueError('Unexpected native runtime; pinned Windows QA candidate required')
+    checks = (
+        ('Python', (3, 12, 16), tuple(python)),
+        ('OpenSSL', (3, 5, 10), tuple(openssl)),
+        ('SQLite', '3.54.1', sqlite),
+        ('Tcl', '8.6.15', tcl),
+        ('OS', 'win32', os_name),
+        ('pointer bytes', 8, pointer_bytes),
+    )
+    mismatches = [f'{name} expected {expected!r}, observed {actual!r}'
+                  for name, expected, actual in checks if actual != expected]
+    if machine.upper() not in ('AMD64', 'X86_64'):
+        mismatches.append(f'architecture expected AMD64 or X86_64, observed {machine!r}')
+    if mismatches:
+        raise ValueError('Unexpected native runtime; pinned Windows QA candidate required: '
+                         + '; '.join(mismatches))
 
 
 def check_runtime():
