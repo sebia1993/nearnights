@@ -1,5 +1,6 @@
 """Managed startup must not mistake a foreign listener for its own engine."""
 from contextlib import ExitStack
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -26,7 +27,7 @@ class ManagedStartOwnerTests(TestCase):
         stack.enter_context(patch('studio.local_ai.runtime.create_managed_model_paths', return_value=None))
         stack.enter_context(patch('studio.local_ai.runtime.runtime_command', return_value=['python.exe', '-s', str(root / 'main.py')]))
         stack.enter_context(patch('studio.local_ai.runtime.reviewed_sources_match', return_value=False))
-        stack.enter_context(patch('studio.local_ai.runtime.subprocess.Popen', return_value=self.proc))
+        self.spawn = stack.enter_context(patch('studio.local_ai.runtime.subprocess.Popen', return_value=self.proc))
         self.probe = stack.enter_context(patch.object(self.runtime, 'probe', return_value={'devices': [{'type': 'cpu'}]}))
         stack.enter_context(patch.object(self.runtime, '_check_device'))
         self.owner = stack.enter_context(patch.object(self.runtime, 'owns_endpoint'))
@@ -89,4 +90,25 @@ class ManagedStartOwnerTests(TestCase):
                 self.runtime.start()
             spawn.assert_not_called()
         self.probe.assert_not_called()
+        self.assertFalse(self.runtime.owns_process())
+
+    def test_lifecycle_diagnostics_exclude_child_output_and_record_stop(self):
+        self.owner.return_value = True
+        self.clock.side_effect = [0, 1]
+        self.runtime.start()
+        path = self.runtime.log_path
+        self.assertEqual(self.spawn.call_args.kwargs['stdout'], subprocess.DEVNULL)
+        self.assertEqual(path.name, 'runtime-events.log')
+        self.assertIn(' starting\n', path.read_text(encoding='ascii'))
+        self.assertIn(' ready\n', path.read_text(encoding='ascii'))
+        self.runtime.stop()
+        self.assertIn(' stopped\n', path.read_text(encoding='ascii'))
+
+    def test_diagnostic_failure_does_not_block_owned_process_cleanup(self):
+        self.owner.return_value = False
+        self.clock.side_effect = [0, 1, 10]
+        with patch('studio.local_ai.runtime.RuntimeDiagnostics.record', return_value=False):
+            with self.assertRaisesRegex(RuntimeError, '진단 로그 저장 불가'):
+                self.runtime.start()
+        self.proc.terminate.assert_called_once()
         self.assertFalse(self.runtime.owns_process())

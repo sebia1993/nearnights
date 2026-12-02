@@ -188,3 +188,6 @@ try {
 $LedgerDir = Join-Path $qa 'NearNights\\LocalAI'
 ```
 별도로 새 로컬 출력 폴더와 사용하지 않는 loopback 포트를 선택합니다. $LedgerDir 아래 설정/DB/로그를 보존하며, 4장 시험 후 기존 batch_review 명령을 실행합니다. 실제 GUI·장치 및 EXE 동작은 미검증. 현재 공개 다운로드 가능한 QA EXE 없음.
+
+### 관리형 엔진 진단 로그 (R05)
+관리형 실행은 `%LOCALAPPDATA%/NearNights/LocalAI/logs/runtime-events.log`에 UTC 시각, 실행 ID, 고정 이벤트(starting/ready/start_failed/process_exited/startup_timeout/device_mismatch/ownership_lost/stopped/stop_failed)만 기록합니다. 원시 ComfyUI stdout/stderr에는 프롬프트·경로가 포함될 수 있어 앱에서는 저장하지 않습니다. 파일은 최대 16 KiB로 제한하며 한도 도달 시 현재 파일을 비우고 새 이벤트부터 보존합니다. 동시 기록은 잠금으로 직렬화하고 기록 실패는 작업 DB/이미지·소유 프로세스 정리를 변경하지 않습니다. 기존 comfyui-*.log는 사용자 증거일 수 있어 자동 삭제하지 않으므로 과거 버전의 로그는 직접 보존·정리하세요. 문제가 발생하면 회전 전에 진단 파일과 작업 DB/오류 화면을 별도 보존하고, 상세 엔진 오류는 사용자가 직접 실행한 공식 ComfyUI 콘솔에서 확인한 뒤 민감 정보 제거 사본만 제출하세요.
