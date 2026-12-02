@@ -408,14 +408,26 @@ class SessionTests(unittest.TestCase):
                     pass
 
     def test_suspension_rechecks_stale_selection_and_keeps_session_ready(self):
+        from unittest.mock import Mock
         fixture = Fixture(self.db)
-        fixture.rows.append(dict(id='uncertain', status='running'))
+        # The real worker polls active rows; a running row must carry both
+        # persisted identifiers and the simulated transport must implement poll.
+        row = dict(id='uncertain', status='running',
+                   prompt_id='00000000-0000-4000-8000-000000000001',
+                   client_id='00000000-0000-4000-8000-000000000002')
+        fixture.rows.append(row.copy())
+        polled = Event()
+        fixture.controller.on_message = Mock()
+        fixture.worker.transport.poll = Mock(side_effect=lambda *_: polled.set() or True)
         session = self.make_session(fixture)
         session.start()
         self.wait_state(session, 'ready')
-        with self.assertRaises(RuntimeError):
+        self.assertTrue(polled.wait(5))
+        fixture.worker.transport.poll.assert_called_with(row['client_id'], fixture.controller.on_message)
+        with self.assertRaisesRegex(RuntimeError, 'Unresolved job changed'):
             session.submit('suspend_unknown', 'uncertain').result(timeout=5)
         self.assertEqual(session.state, 'ready')
+        self.assertEqual(fixture.rows, [row])
         self.assertNotIn('stop', [name for name, _ in fixture.calls])
 
 
