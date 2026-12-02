@@ -61,11 +61,17 @@ GPU 또는 오프라인 검증을 CPU smoke/CI로 대체하지 않는다. 실제
 
 이 절차는 **앱 단일 EXE 제작과 호스팅 CI의 실행 검증** 전용이다. 실제 RTX/CPU/오프라인/사용자 PC 검증 또는 배포 승인과는 다르다. 배포 파일이나 다운로드 링크가 아직 없는 상태에서 사용자에게 빌드를 요구하지 않는다.
 
-깨끗한 정확한 후보 SHA의 Windows AMD64 Python 3.12 가상환경에서 직접 빌드 의존성을 설치하고 소스 밖 기존 디렉터리를 지정한다. 최초 호스팅 관측은 PyInstaller 6.11.1이었으며, 현재 고정 빌드 요구사항은 PyInstaller 6.22.1 / Pillow 13.0.0 / websockets 16.0이다. 정확한 최종 후보의 보안·라이선스 검토 및 빌드는 별도 필요하다. 실제 엔진 및 물리 Windows 11 호환성은 미확정이다. 직접 의존성 핀은 전체 전이 의존성/라이선스 검증을 대신하지 않는다.
+깨끗한 정확한 후보 SHA의 Windows AMD64 호스팅 개발 환경에서만 보안 수정 후보 빌드 도구를 준비하고 소스 밖 기존 디렉터리를 지정한다. 기존 Python 3.12는 다운로드 검증용 부트스트랩으로만 사용한다. Astral Python Build Standalone 20261201 (CPython 3.12.16 x64, OpenSSL 3.5.10, SQLite 3.54.1, Tcl 8.6.15 기대값)은 정확한 공개 아카이브 크기·SHA-256 확인 후 별도 디렉터리에서 실행한다. 공식 CPython Windows installer가 아닌 제3자 빌드 후보이며 실제 호스팅 검증과 포함 native notice 검토 전에는 배포 적합성을 주장하지 않는다. 이전 런타임으로 자동 전환하지 않는다. 최초 호스팅 관측은 PyInstaller 6.11.1이었으며, 현재 고정 빌드 요구사항은 PyInstaller 6.22.1 / Pillow 13.0.0 / websockets 16.0이다. 정확한 최종 후보의 보안·라이선스 검토 및 빌드는 별도 필요하다. 실제 엔진 및 물리 Windows 11 호환성은 미확정이다. 직접 의존성 핀은 전체 전이 의존성/라이선스 검증을 대신하지 않는다.
 
-    .\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r requirements-local-ai-build.txt
-    .\.venv\Scripts\python.exe -m studio --smoke-local-ai-resources
-    .\scripts\build-local-ai.ps1 -SourceSha $ExpectedSha -OutputParent $EvidenceRoot -PythonExe (Resolve-Path .\.venv\Scripts\python.exe).Path
+    $QaPython = python -m studio.local_ai.qa_toolchain --output-parent $EvidenceRoot
+    if ($LASTEXITCODE -ne 0) { throw 'QA toolchain preparation failed' }
+    & $QaPython -m pip install --only-binary=:all: -r requirements-local-ai-build.txt
+    if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+    & $QaPython -m unittest discover -s tests -v
+    if ($LASTEXITCODE -ne 0) { throw 'Regression failed' }
+    & $QaPython -m studio --smoke-local-ai-resources
+    if ($LASTEXITCODE -ne 0) { throw 'Resource smoke failed' }
+    .\scripts\build-local-ai.ps1 -SourceSha $ExpectedSha -OutputParent $EvidenceRoot -PythonExe $QaPython
 
 새 빌드 폴더의 dist에 NearNightsStudio-LocalAI.exe, CANDIDATE_SHA.txt, SHA256SUMS.txt, QA_BUILD.json이 생성된다. 실제 Windows PE32+ AMD64 헤더 및 파일 SHA256/크기를 관측하고 Git 상태를 전후 확인한다. 모델 파일, ComfyUI, PyTorch, Blender 실행 파일은 명시적 데이터 리소스에 포함하지 않는다. 원래 Blender 스크립트와 고정 SDXL JSON/런타임 잠금 참조 파일만 앱 리소스로 포함한다.
 

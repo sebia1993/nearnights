@@ -84,11 +84,13 @@ def build_qa(source_sha, output_parent):
     from .native_inventory import native_inventory
     from .native_versions import read_pe_versions
     from .build_native_runtime import observe_build_native_runtime, review_frozen_native_report
+    from .qa_toolchain import check_runtime
     from PyInstaller.archive.readers import CArchiveReader
 
     if (sys.platform != 'win32' or struct.calcsize('P') != 8 or
             platform.machine().upper() not in ('AMD64', 'X86_64') or sys.version_info[:2] != (3, 12)):
         raise ValueError('Build requires Windows AMD64 Python 3.12')
+    check_runtime()
     versions = {name: importlib.metadata.version(name) for name in BUILD_VERSIONS}
     if versions != BUILD_VERSIONS:
         raise ValueError('Use the specified application/build dependency versions')

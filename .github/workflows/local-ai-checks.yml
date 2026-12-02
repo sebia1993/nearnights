@@ -75,16 +75,30 @@ jobs:
         with:
           python-version: "3.12"
           architecture: "x64"
-      - name: Install pinned direct app and build dependencies
+      - name: Prepare pinned native QA interpreter
+        shell: pwsh
         run: |
-          python -m pip install --only-binary=:all: -r requirements-local-ai-build.txt
+          $qaPython = python -m studio.local_ai.qa_toolchain --output-parent $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $qaPython -PathType Leaf)) { throw 'Pinned native QA interpreter unavailable' }
+          "QA_PYTHON=$qaPython" >> $env:GITHUB_ENV
+          "PYTHONNOUSERSITE=1" >> $env:GITHUB_ENV
+      - name: Install pinned direct app and build dependencies
+        shell: pwsh
+        run: |
+          & $env:QA_PYTHON -m pip install --only-binary=:all: -r requirements-local-ai-build.txt
+      - name: Full regression on pinned native QA interpreter
+        shell: pwsh
+        run: |
+          & $env:QA_PYTHON -m unittest discover -s tests -v
       - name: Source Local AI resource smoke (no engine)
-        run: python -m studio --smoke-local-ai-resources
+        shell: pwsh
+        run: |
+          & $env:QA_PYTHON -m studio --smoke-local-ai-resources
       - name: Build app-only Windows x64 EXE
         id: build
         shell: pwsh
         run: |
-          & ./scripts/build-local-ai.ps1 -SourceSha '${{ github.sha }}' -OutputParent $env:RUNNER_TEMP
+          & ./scripts/build-local-ai.ps1 -SourceSha '${{ github.sha }}' -OutputParent $env:RUNNER_TEMP -PythonExe $env:QA_PYTHON
           $dirs = @(Get-ChildItem -LiteralPath $env:RUNNER_TEMP -Directory -Filter 'nearnights-local-ai-qa-*')
           if ($dirs.Count -ne 1) { throw 'Expected exactly one fresh QA build directory' }
           "dist=$(Join-Path $dirs[0].FullName 'dist')" >> $env:GITHUB_OUTPUT
