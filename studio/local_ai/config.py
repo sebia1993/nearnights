@@ -121,10 +121,19 @@ CONFIG_KEYS = frozenset(('schema', 'root', 'port', 'profile', 'managed', 'output
 CONFIG_LIMIT = 65536
 
 
+def _config_file_path(path):
+    raw = Path(path) if path is not None else data_directory() / 'runtime.json'
+    resolved = resolve_local_path(raw)
+    parent = resolve_local_path(raw.parent)
+    if resolved != parent / raw.name or raw.is_symlink():
+        raise ValueError('Invalid local configuration file path')
+    return resolved
+
+
 def load_runtime_config(path=None):
     """Return None on first use; never silently repair a broken configuration."""
     import json
-    path = Path(path) if path is not None else data_directory() / 'runtime.json'
+    path = _config_file_path(path)
     try:
         with path.open('rb') as stream:
             raw = stream.read(CONFIG_LIMIT + 1)
@@ -159,7 +168,7 @@ def save_runtime_config(config: RuntimeConfig, path=None) -> Path:
     import json
     import tempfile
     config = validate_runtime(config)
-    path = Path(path) if path is not None else data_directory() / 'runtime.json'
+    path = _config_file_path(path)
     data = {'schema': 1, 'root': str(config.root), 'port': config.port,
             'profile': config.profile, 'managed': config.managed, 'output': str(config.output)}
     if config.checkpoint_root is not None:

@@ -23,7 +23,9 @@ class ConfigTests(unittest.TestCase):
     def test_round_trip_and_localappdata_default(self):
         with patch.dict('os.environ', {'LOCALAPPDATA': str(self.root)}):
             path = save_runtime_config(self.config)
-            self.assertEqual(path, self.root / 'NearNights' / 'LocalAI' / 'runtime.json')
+            expected = self.root / 'NearNights' / 'LocalAI' / 'runtime.json'
+            self.assertEqual(path, expected.resolve())
+            self.assertTrue(path.samefile(expected))
             self.assertEqual(load_runtime_config(), validate_runtime(self.config))
             saved = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(Path(saved["root"]), self.root.resolve())
@@ -63,6 +65,19 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 save_runtime_config(self.config, self.config_path)
         self.assertFalse(self.config_path.exists())
+
+    def test_explicit_mapped_config_read_rejected_before_open(self):
+        with patch('studio.local_ai.local_paths.sys.platform', 'win32'), patch('studio.local_ai.local_paths._windows_drive_type', return_value=4), patch('pathlib.Path.open') as opened:
+            with self.assertRaises(ValueError):
+                load_runtime_config(self.config_path)
+            opened.assert_not_called()
+
+    def test_explicit_mapped_config_write_rejected_before_mkdir(self):
+        with patch('studio.local_ai.local_paths.sys.platform', 'win32'), patch('studio.local_ai.local_paths._windows_drive_type', side_effect=[3, 3, 3, 3, 4]), patch('pathlib.Path.mkdir') as mkdir:
+            with self.assertRaises(ValueError):
+                save_runtime_config(self.config, self.config_path)
+            mkdir.assert_not_called()
+        self.assertFalse(self.config_path.parent.exists())
 
     def test_guard_detects_drive_type_change(self):
         from studio.local_ai.storage_guard import DirectoryIdentity
