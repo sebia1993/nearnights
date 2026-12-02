@@ -11,7 +11,7 @@ def suspend_unknown(store, runtime, expected_job_id):
     rows = store.list_jobs()
     unresolved = [row['id'] for row in rows if row['status'] == 'unknown']
     if (unresolved != [expected_job_id] or any(
-            row['status'] not in ('unknown', 'queued', 'completed', 'failed', 'cancelled')
+            row['status'] not in ('unknown', 'queued', 'completed', 'failed', 'cancelled', 'retired_unknown')
             for row in rows)):
         raise RuntimeError('Unresolved job changed; refresh before suspending')
     if runtime.owns_process():

@@ -14,8 +14,8 @@ class LocalAISession:
     keep the session alive until close has completed; there is no forced stop.
     """
 
-    _ARITY = {'models': 0, 'runtime_info': 0, 'verify_model': 1, 'jobs': 0, 'enqueue': 1, 'enqueue_verified': 1, 'cancel': 1, 'cancel_all': 0, 'recheck_unknown': 1, 'retry': 1, 'preview': 1, 'export': 2, 'suspend_unknown': 1, 'close': 0}
-    _TERMINAL = frozenset(('completed', 'failed', 'cancelled'))
+    _ARITY = {'models': 0, 'runtime_info': 0, 'verify_model': 1, 'jobs': 0, 'enqueue': 1, 'enqueue_verified': 1, 'cancel': 1, 'cancel_all': 0, 'recheck_unknown': 1, 'retire_unknown': 1, 'retry': 1, 'preview': 1, 'export': 2, 'suspend_unknown': 1, 'close': 0}
+    _TERMINAL = frozenset(('completed', 'failed', 'cancelled', 'retired_unknown'))
 
     def __init__(self, worker, runtime):
         self._worker = worker
@@ -196,6 +196,11 @@ class LocalAISession:
         if action == 'recheck_unknown':
             from .unknown_recovery import recheck_unknown
             return recheck_unknown(controller, *args)
+        if action == 'retire_unknown':
+            if self._binding is None:
+                raise RuntimeError('Bound managed session required for recovery')
+            self._worker.transport.close()
+            return controller.retire_unknown(args[0], self._binding.check)
         if action == 'retry':
             row = controller.store.get(args[0])
             if row.get('observation', {}).get('model', {}).get('status') == 'local_file_matched':

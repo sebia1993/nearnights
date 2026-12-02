@@ -11,10 +11,11 @@ from .client import prompt_uuid
 from .cancel_all import request_cancel_all
 from .execution_failure import record_execution_failure
 from .observations import canonical_observation
+from .unknown_retirement import ensure_retirement_table, retire_unknown_row
 from .workflow import GenerationRequest, validate_request
 
 ACTIVE = ('unknown', 'submitted', 'running')
-TERMINAL = ('completed', 'failed', 'cancelled')
+TERMINAL = ('completed', 'failed', 'cancelled', 'retired_unknown')
 
 
 def now():
@@ -46,6 +47,7 @@ class JobStore:
                 conn.execute('''CREATE TABLE IF NOT EXISTS job_observations (
                     job_id TEXT PRIMARY KEY REFERENCES jobs(id), observation_json TEXT NOT NULL
                 )''')
+                ensure_retirement_table(conn)
                 conn.execute('PRAGMA user_version=1')
 
     @contextmanager
@@ -71,8 +73,9 @@ class JobStore:
 
     @staticmethod
     def _read(conn, job_id):
-        row = conn.execute('''SELECT jobs.*, job_observations.observation_json FROM jobs
+        row = conn.execute('''SELECT jobs.*, job_observations.observation_json, job_retirements.retired_at FROM jobs
                               LEFT JOIN job_observations ON job_observations.job_id=jobs.id
+                              LEFT JOIN job_retirements ON job_retirements.job_id=jobs.id
                               WHERE jobs.id=?''', (job_id,)).fetchone()
         if row is None:
             raise ValueError('Unknown Local AI job')
@@ -83,6 +86,10 @@ class JobStore:
         result = dict(row)
         result['request'] = validate_request(GenerationRequest(**json.loads(result.pop('request_json'))))
         result['cancel_requested'] = bool(result['cancel_requested'])
+        retired_at = result.pop('retired_at', None)
+        if retired_at is not None:
+            result['status'] = 'retired_unknown'
+            result['retired_at'] = retired_at
         observation = result.pop('observation_json')
         if observation is not None:
             result['observation'] = canonical_observation(json.loads(observation), result['request'].model_id)
@@ -123,7 +130,7 @@ class JobStore:
         batch = uuid.uuid4().hex
         with self._write() as conn:
             if require_idle and conn.execute(
-                    "SELECT 1 FROM jobs WHERE status IN ('queued','unknown','submitted','running') LIMIT 1").fetchone():
+                    "SELECT 1 FROM jobs WHERE status IN ('queued','unknown','submitted','running') AND NOT EXISTS (SELECT 1 FROM job_retirements WHERE job_id=jobs.id) LIMIT 1").fetchone():
                 raise ValueError('Finish or cancel unfinished jobs before verified batch registration')
             ids = [self._insert(conn, replace(request, count=1, seed=request.seed+i), batch, i+1)
                    for i in range(request.count)]
@@ -139,13 +146,14 @@ class JobStore:
 
     def list_jobs(self) -> list[dict]:
         with self._connection() as conn:
-            return [self._decode(row) for row in conn.execute('''SELECT jobs.*, job_observations.observation_json FROM jobs
-                      LEFT JOIN job_observations ON job_observations.job_id=jobs.id ORDER BY jobs.seq''')]
+            return [self._decode(row) for row in conn.execute('''SELECT jobs.*, job_observations.observation_json, job_retirements.retired_at FROM jobs
+                      LEFT JOIN job_observations ON job_observations.job_id=jobs.id
+                      LEFT JOIN job_retirements ON job_retirements.job_id=jobs.id ORDER BY jobs.seq''')]
 
     def claim_next(self):
         """Record dispatch intent before network I/O. Unknown blocks subsequent claims."""
         with self._write() as conn:
-            if conn.execute("SELECT 1 FROM jobs WHERE status IN ('unknown','submitted','running') LIMIT 1").fetchone():
+            if conn.execute("SELECT 1 FROM jobs WHERE status IN ('unknown','submitted','running') AND NOT EXISTS (SELECT 1 FROM job_retirements WHERE job_id=jobs.id) LIMIT 1").fetchone():
                 return None
             row = conn.execute("SELECT id FROM jobs WHERE status='queued' ORDER BY seq LIMIT 1").fetchone()
             if row is None:
@@ -157,7 +165,7 @@ class JobStore:
         prompt_id = prompt_uuid(prompt_id)
         with self._write() as conn:
             row = self._read(conn, job_id)
-            if row['status'] != 'unknown' or row['prompt_id'] not in (None, prompt_id):
+            if row['retired_at'] is not None or row['status'] != 'unknown' or row['prompt_id'] not in (None, prompt_id):
                 raise ValueError('Cannot bind a different prompt to this job')
             try:
                 conn.execute("UPDATE jobs SET prompt_id=?,status='submitted',error=NULL,updated_at=? WHERE id=?",
@@ -168,7 +176,7 @@ class JobStore:
     def _transition(self, job_id, allowed, target, *, error=None, path=None, require_prompt=False, cancel=None):
         with self._write() as conn:
             row = self._read(conn, job_id)
-            if row['status'] not in allowed or (require_prompt and not row['prompt_id']):
+            if row['retired_at'] is not None or row['status'] not in allowed or (require_prompt and not row['prompt_id']):
                 raise ValueError('Invalid job state transition')
             if cancel is not None and bool(row['cancel_requested']) != cancel:
                 raise ValueError('Unexpected cancellation state')
@@ -201,7 +209,7 @@ class JobStore:
         """Only queued local jobs are cancelled immediately; active requests need evidence."""
         with self._write() as conn:
             row = self._read(conn, job_id)
-            if row['status'] in TERMINAL:
+            if row['retired_at'] is not None or row['status'] in TERMINAL:
                 raise ValueError('Job already finished')
             status = 'cancelled' if row['status'] == 'queued' else row['status']
             conn.execute('UPDATE jobs SET status=?,cancel_requested=1,updated_at=? WHERE id=?',
@@ -210,11 +218,16 @@ class JobStore:
     def request_cancel_all(self):
         """Cancel local queued work atomically; active work still needs engine evidence."""
         with self._write() as conn:
-            return request_cancel_all(conn, now())
+            return request_cancel_all(conn, now(), exclude_retired=True)
 
     def confirm_cancelled(self, job_id: str):
         """Call only after controller confirms safe cancellation or terminal engine state."""
         self._transition(job_id, ACTIVE, 'cancelled', cancel=True)
+
+    def retire_unknown(self, job_id: str):
+        """Only after explicit verified managed reset; never change raw outcome."""
+        with self._write() as conn:
+            retire_unknown_row(conn, job_id, now())
 
     def retry(self, job_id: str, *, observation=None) -> str:
         with self._write() as conn:

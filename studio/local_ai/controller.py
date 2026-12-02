@@ -104,6 +104,24 @@ class JobController:
         self.store.request_cancel(job_id)
         self._emit(job_id)
 
+    def retire_unknown(self, job_id, check_binding):
+        """Explicit operator recovery: preserve uncertain outcome; no same-job retry."""
+        from .unknown_retirement import restart_for_recovery
+        with self._lock:
+            job = self._active()
+            if job is None or job['id'] != job_id or job['status'] != 'unknown':
+                raise ValueError('Select the current unknown job for recovery')
+
+            def matches(queue):
+                history = (self.client.history(job['prompt_id']) if job['prompt_id']
+                           else self.client.history_recent())
+                return collect_matches(queue, history, job, matching_prompt)
+
+            restart_for_recovery(self.runtime, self.client, matches, check_binding)
+            self.store.retire_unknown(job_id)
+            self._emit(job_id)
+            return self.store.get(job_id)
+
     def retry(self, job_id, *, observation=None):
         new_id = (self.store.retry(job_id) if observation is None
                   else self.store.retry(job_id, observation=observation))

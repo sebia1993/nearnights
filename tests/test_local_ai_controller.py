@@ -183,6 +183,47 @@ class ControllerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.ctrl.retry(job)
 
+    def test_explicit_managed_retirement_preserves_job_and_resumes_next(self):
+        from unittest.mock import Mock
+        runtime = Mock()
+        runtime.config.managed = True
+        runtime.owns_endpoint.return_value = True
+        runtime.owns_process.return_value = False
+        ids = self.store.enqueue(self.request)
+        self.ctrl.runtime = runtime
+        self.ctrl.run_pending()
+        self.engine.pending.clear()
+        self.ctrl.reconcile()
+        prior = self.store.get(ids[0])
+        self.assertEqual(prior['status'], 'unknown')
+        self.ctrl.retire_unknown(ids[0], Mock())
+        runtime.stop.assert_called_once_with()
+        runtime.start.assert_called_once_with()
+        reopened = JobStore(self.db)
+        row = reopened.get(ids[0])
+        self.assertEqual(row['status'], 'retired_unknown')
+        self.assertEqual(row['prompt_id'], prior['prompt_id'])
+        self.assertEqual(row['request'], prior['request'])
+        self.assertEqual(row['error'], prior['error'])
+        for mutate in (reopened.retry, reopened.request_cancel, reopened.confirm_cancelled):
+            with self.assertRaises(ValueError):
+                mutate(ids[0])
+        self.assertEqual(len(self.engine.posts), 1)
+        self.ctrl.run_pending()
+        self.assertEqual(len(self.engine.posts), 2)
+        self.assertEqual(self.engine.posts[-1]['5']['inputs']['seed'], 11)
+        self.assertEqual(reopened.get(ids[0]), row)
+
+    def test_retired_unknown_excluded_from_cancel_all(self):
+        ids = self.store.enqueue(self.request)
+        self.ctrl.run_pending()
+        self.store.mark_unknown(ids[0], 'uncertain')
+        self.store.retire_unknown(ids[0])
+        prior = self.store.get(ids[0])
+        self.assertEqual(self.store.request_cancel_all(), 3)
+        self.assertEqual(self.store.get(ids[0]), prior)
+        self.assertTrue(all(self.store.get(job)['status'] == 'cancelled' for job in ids[1:]))
+
     def test_manual_unknown_recheck_recovers_existing_job_without_post(self):
         from studio.local_ai.unknown_recovery import recheck_unknown
         job = self.store.enqueue(self.request)[0]

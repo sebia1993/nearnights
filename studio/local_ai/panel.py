@@ -115,7 +115,8 @@ class LocalAIPanel(ttk.Frame):
         self.cancel_button = ttk.Button(actions, text='선택 취소 요청', command=self.cancel)
         self.retry_button = ttk.Button(actions, text='실패/취소 재시도', command=self.retry)
         self.recheck_button = ttk.Button(actions, text='불확실 작업 재확인', command=self.recheck_unknown)
-        for button in (self.generate_button, self.verified_generate_button, self.cancel_button, self.retry_button, self.recheck_button):
+        self.retire_button = ttk.Button(actions, text='미확인 보존·큐 재개', command=self.retire_unknown)
+        for button in (self.generate_button, self.verified_generate_button, self.cancel_button, self.retry_button, self.recheck_button, self.retire_button):
             button.pack(side='left', padx=(0, 6))
         table = ttk.Frame(self)
         table.grid(row=6, column=0, sticky='nsew')
@@ -148,7 +149,7 @@ class LocalAIPanel(ttk.Frame):
         model_id = self.vars['model_id'].get()
         if model_id not in self.models or 'verify_model' in self.pending or 'enqueue_verified' in self.pending:
             return
-        if any(row['status'] not in ('completed', 'failed', 'cancelled') for row in self.jobs.values()) or 'enqueue' in self.pending or 'retry' in self.pending:
+        if any(row['status'] not in ('completed', 'failed', 'cancelled', 'retired_unknown') for row in self.jobs.values()) or 'enqueue' in self.pending or 'retry' in self.pending:
             self.model_check.set('미완료 작업이 없는 상태에서 검사하세요.')
             return
         self.send('verify_model', model_id)
@@ -186,7 +187,7 @@ class LocalAIPanel(ttk.Frame):
         self._buttons()
 
     def send(self, action, *args):
-        if not self.session or self.session.state != 'ready' or action in self.pending or 'cancel_all' in self.pending or 'close' in self.pending or 'suspend_unknown' in self.pending or 'verify_model' in self.pending or 'enqueue_verified' in self.pending or 'retry' in self.pending:
+        if not self.session or self.session.state != 'ready' or action in self.pending or 'cancel_all' in self.pending or 'close' in self.pending or 'suspend_unknown' in self.pending or 'retire_unknown' in self.pending or 'verify_model' in self.pending or 'enqueue_verified' in self.pending or 'retry' in self.pending:
             return
         try:
             self.pending[action] = self.session.submit(action, *args)
@@ -210,7 +211,7 @@ class LocalAIPanel(ttk.Frame):
             return
         if verified:
             if 'retry' in self.pending or any(
-                    row['status'] not in ('completed', 'failed', 'cancelled') for row in self.jobs.values()):
+                    row['status'] not in ('completed', 'failed', 'cancelled', 'retired_unknown') for row in self.jobs.values()):
                 self.status.set('공식 검사 후 등록은 미완료 작업이 없는 상태에서 가능합니다.')
                 return
             self.send('enqueue_verified', request)
@@ -241,6 +242,26 @@ class LocalAIPanel(ttk.Frame):
             if 'recheck_unknown' in self.pending:
                 self.status.set('기존 작업 재확인 중 · 새 생성 요청 없음')
 
+    def retire_unknown(self):
+        row = self.selected()
+        session = self.session
+        if (not row or row['status'] != 'unknown' or self.exit_locked or not session
+                or session.state != 'ready' or any(key != 'jobs' for key in self.pending)):
+            return
+        approved = messagebox.askyesno(
+            '관리형 엔진 재시작 및 미확인 작업 보존',
+            '먼저 기존 엔진의 큐/이력/로그를 확인하고 보존하세요.\n'
+            '관리형 엔진의 큐가 비어 있고 기존 결과를 찾을 수 없을 때만 엔진을 재시작합니다. '
+            '미확인 작업은 원래 결과를 확정하지 않고 그대로 보존하며 재시도할 수 없습니다.\n'
+            '기존 대기 작업만 계속 실행합니다. 공유 엔진은 지원하지 않습니다. 진행할까요?', parent=self)
+        current = self.selected()
+        if (approved and self.session is session and current and current['id'] == row['id']
+                and current['status'] == 'unknown' and not self.exit_locked
+                and not any(key != 'jobs' for key in self.pending)):
+            self.send('retire_unknown', row['id'])
+            if 'retire_unknown' in self.pending:
+                self.status.set('관리형 엔진 재시작 및 보존 처리 중 · 새 생성 요청 없음')
+
     def retry(self):
         row = self.selected()
         if row and row['status'] in ('failed', 'cancelled'):
@@ -266,11 +287,11 @@ class LocalAIPanel(ttk.Frame):
             self.send('export', row['id'], dest)
 
     def disconnect(self):
-        if any(action in self.pending for action in ('close', 'suspend_unknown', 'cancel_all', 'cancel', 'enqueue', 'verify_model', 'enqueue_verified', 'retry', 'recheck_unknown')):
+        if any(action in self.pending for action in ('close', 'suspend_unknown', 'retire_unknown', 'cancel_all', 'cancel', 'enqueue', 'verify_model', 'enqueue_verified', 'retry', 'recheck_unknown')):
             self.status.set('진행 중인 명령 처리 후 연결을 종료하세요.')
             return
         session = self.session
-        unfinished = [row for row in self.jobs.values() if row['status'] not in ('completed', 'failed', 'cancelled')]
+        unfinished = [row for row in self.jobs.values() if row['status'] not in ('completed', 'failed', 'cancelled', 'retired_unknown')]
         if unfinished:
             unknown = [row for row in unfinished if row['status'] == 'unknown']
             if len(unknown) == 1 and all(row['status'] in ('queued', 'unknown') for row in unfinished):
@@ -281,7 +302,7 @@ class LocalAIPanel(ttk.Frame):
                     '공유 서버는 종료하지 않습니다. 다시 연결하면 기존 작업부터 확인하며 자동 재전송하지 않습니다.\n'
                     '아니요: 기존 대기/취소 절차를 사용합니다.', parent=self)
                 if self.session is not session or self.exit_locked or any(action in self.pending for action in (
-                        'close', 'suspend_unknown', 'cancel_all', 'cancel', 'enqueue', 'verify_model',
+                        'close', 'suspend_unknown', 'retire_unknown', 'cancel_all', 'cancel', 'enqueue', 'verify_model',
                         'enqueue_verified', 'retry', 'recheck_unknown')):
                     return
                 if preserve:
@@ -291,7 +312,7 @@ class LocalAIPanel(ttk.Frame):
                 self.status.set('취소 확인 대기 · 엔진 결과를 확인한 후 다시 종료하세요.')
                 return
             cancel = messagebox.askyesno('로컬 AI 종료', '미완료 작업을 모두 취소 요청할까요?\n아니요: 작업 완료를 기다립니다.\n실행 중/불확실 작업은 엔진 확인 전 종료되지 않습니다.', parent=self)
-            if self.session is not session or self.exit_locked or any(action in self.pending for action in ('close', 'suspend_unknown', 'cancel_all', 'cancel', 'enqueue', 'verify_model', 'enqueue_verified', 'retry', 'recheck_unknown')):
+            if self.session is not session or self.exit_locked or any(action in self.pending for action in ('close', 'suspend_unknown', 'retire_unknown', 'cancel_all', 'cancel', 'enqueue', 'verify_model', 'enqueue_verified', 'retry', 'recheck_unknown')):
                 return
             if cancel:
                 self.send('cancel_all')
@@ -310,15 +331,16 @@ class LocalAIPanel(ttk.Frame):
         return False
 
     def _buttons(self):
-        ready = self.session is not None and self.session.state == 'ready' and 'close' not in self.pending and 'suspend_unknown' not in self.pending and 'cancel_all' not in self.pending and 'verify_model' not in self.pending and 'enqueue_verified' not in self.pending and 'retry' not in self.pending and not self.exit_locked
+        ready = self.session is not None and self.session.state == 'ready' and 'close' not in self.pending and 'suspend_unknown' not in self.pending and 'retire_unknown' not in self.pending and 'cancel_all' not in self.pending and 'verify_model' not in self.pending and 'enqueue_verified' not in self.pending and 'retry' not in self.pending and not self.exit_locked
         connectable = self.launch is None and (self.session is None or self.session.join()) and not self.exit_locked
         row = self.selected()
         completed = ready and row and row['status'] == 'completed'
-        self.verify_button.configure(state='normal' if ready and self.vars['model_id'].get() in self.models and not any(r['status'] not in ('completed', 'failed', 'cancelled') for r in self.jobs.values()) and 'enqueue' not in self.pending and 'retry' not in self.pending else 'disabled')
+        self.verify_button.configure(state='normal' if ready and self.vars['model_id'].get() in self.models and not any(r['status'] not in ('completed', 'failed', 'cancelled', 'retired_unknown') for r in self.jobs.values()) and 'enqueue' not in self.pending and 'retry' not in self.pending else 'disabled')
         self.verified_generate_button.configure(state='normal' if ready and bool(self.models)
             and 'enqueue' not in self.pending and 'retry' not in self.pending
-            and not any(r['status'] not in ('completed', 'failed', 'cancelled') for r in self.jobs.values()) else 'disabled')
+            and not any(r['status'] not in ('completed', 'failed', 'cancelled', 'retired_unknown') for r in self.jobs.values()) else 'disabled')
         self.recheck_button.configure(state='normal' if ready and row and row['status'] == 'unknown' and 'recheck_unknown' not in self.pending else 'disabled')
+        self.retire_button.configure(state='normal' if ready and row and row['status'] == 'unknown' and not any(key != 'jobs' for key in self.pending) else 'disabled')
         self.preview_button.configure(state='normal' if completed and 'preview' not in self.pending else 'disabled')
         self.export_button.configure(state='normal' if completed and 'export' not in self.pending else 'disabled')
         for button, enabled in ((self.connect_button, connectable), (self.close_button, ready), (self.models_button, ready and 'models' not in self.pending), (self.generate_button, ready and bool(self.models) and 'enqueue' not in self.pending), (self.cancel_button, ready and row and row['status'] in ('queued', 'unknown', 'submitted', 'running') and not row['cancel_requested'] and 'cancel' not in self.pending), (self.retry_button, ready and row and row['status'] in ('failed', 'cancelled') and 'retry' not in self.pending)):
@@ -333,7 +355,7 @@ class LocalAIPanel(ttk.Frame):
                 self.tree.delete(key)
         for key, row in self.jobs.items():
             progress = '완료' if row['status'] == 'completed' else self.steps.get(key, '—')
-            state = row['status'] + (' / 취소 요청' if row['cancel_requested'] else '')
+            state = ('미확인 보존' if row['status'] == 'retired_unknown' else row['status']) + (' / 취소 요청' if row['cancel_requested'] else '')
             values = (key[:12], state, row['request'].seed, progress)
             if self.tree.exists(key):
                 self.tree.item(key, values=values)
@@ -371,6 +393,9 @@ class LocalAIPanel(ttk.Frame):
                     continue
                 if action == 'enqueue':
                     self.status.set('등록 실패 · 엔진 연결 및 런타임 정보 확인 · 자동 등록 없음')
+                    continue
+                if action == 'retire_unknown':
+                    self.status.set('보존·큐 재개 거부 · 관리형 엔진, 기존 증거 및 연결 상태 확인 · 자동 재시도 없음')
                     continue
                 if action in ('preview', 'export'):
                     self.status.set('이미지 확인/내보내기 실패 · 파일, 경로 및 기존 파일 충돌 확인')
@@ -415,6 +440,9 @@ class LocalAIPanel(ttk.Frame):
                 self.status.set('이미지 내보내기 완료 · 원본 유지')
             elif action == 'recheck_unknown':
                 self.status.set('기존 작업 이력 재확인 완료 · 자동 재전송 없음')
+                self.send('jobs')
+            elif action == 'retire_unknown':
+                self.status.set('미확인 작업 보존 · 결과 판정 아님 · 기존 대기 작업 재개')
                 self.send('jobs')
             elif action == 'cancel_all':
                 self.status.set('전체 취소 요청 기록 · 실행/불확실 작업 확인 후 다시 종료하세요.')

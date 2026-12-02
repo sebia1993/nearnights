@@ -17,6 +17,8 @@ def recheck_unknown(controller, job_id):
 def recovery_guidance(row):
     if not row:
         return ''
+    if row.get('status') == 'retired_unknown':
+        return '결과 미확인 보존 · 관리형 엔진 재시작 후 기존 대기 작업 재개 허용 · 이 작업의 성공/실패/취소는 미확정 · 재시도 금지.'
     reason = row.get('error')
     if row.get('status') in ('failed', 'cancelled'):
         from .execution_failure import OOM, DEVICE, HALTED
